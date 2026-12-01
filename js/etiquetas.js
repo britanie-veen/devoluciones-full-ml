@@ -116,6 +116,81 @@
     const n = parseInt(v, 10);
     return Number.isFinite(n) ? n : 1;
   }
+  // ── 🆕 (25-nov) FECHA LÍMITE DE ENVÍO ──────────────────────────────────────
+  // Regla del negocio: desde la COMPRA del cliente hay 2 días HÁBILES para   (26-nov: Karla lo bajó de 3 a 2)
+  // entregar el paquete a la paquetería (sábado y domingo NO cuentan; el día
+  // de la compra es el día 0). Se imprime en cada etiqueta y el PDF sale
+  // ordenado por esa fecha, para que el almacén separe los montones por día.
+  const DIAS_HABILES_ENVIO = 2;
+  const DIAS_TXT  = ["DOM", "LUN", "MAR", "MIÉ", "JUE", "VIE", "SÁB"];
+  const MESES_TXT = ["ENE", "FEB", "MAR", "ABR", "MAY", "JUN", "JUL", "AGO", "SEP", "OCT", "NOV", "DIC"];
+  const MESES_ES  = { ene: 0, feb: 1, mar: 2, abr: 3, may: 4, jun: 5, jul: 6, ago: 7, sep: 8, set: 8, oct: 9, nov: 10, dic: 11 };
+  function fechaValida(y, m, d) {               // m = 0..11 → Date (sin hora) o null
+    const dt = new Date(y, m, d);
+    return (y > 2000 && dt.getFullYear() === y && dt.getMonth() === m && dt.getDate() === d) ? dt : null;
+  }
+  // Convierte lo que venga en la celda a una fecha (sin hora). Formatos reales:
+  //   TikTok  "11/24/2026 9:16:32 PM"   → orden "mdy" (mes/día/año)
+  //   SHEIN   "25 noviembre 2026 06:26" → día + nombre del mes
+  //   Walmart "2026-11-24"              → año-mes-día
+  // También acepta fechas de Excel (número de serie) por si el machote cambia.
+  function parseFecha(v, orden) {
+    if (esNan(v)) return null;
+    if (v instanceof Date) return fechaValida(v.getFullYear(), v.getMonth(), v.getDate());
+    if (typeof v === "number") {
+      const p = XLSX.SSF.parse_date_code(v);
+      return p ? fechaValida(p.y, p.m - 1, p.d) : null;
+    }
+    const s = normAcento(String(v).trim());
+    let m = s.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+    if (m) return fechaValida(+m[1], +m[2] - 1, +m[3]);
+    m = s.match(/^(\d{1,2})\s+(?:de\s+)?([a-z]{3})[a-z]*\.?,?\s+(?:de\s+)?(\d{4})/);
+    if (m && (m[2] in MESES_ES)) return fechaValida(+m[3], MESES_ES[m[2]], +m[1]);
+    m = s.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{2,4})/);
+    if (m) {
+      let a = +m[1], b = +m[2], y = +m[3]; if (y < 100) y += 2000;
+      let dia, mes;
+      if (a > 12) { dia = a; mes = b; }                    // 25/11 → solo puede ser día/mes
+      else if (b > 12) { mes = a; dia = b; }               // 11/25 → solo puede ser mes/día
+      else if (orden === "mdy") { mes = a; dia = b; }
+      else { dia = a; mes = b; }
+      return fechaValida(y, mes - 1, dia);
+    }
+    return null;
+  }
+  function sumarHabiles(fecha, n) {             // salta sábado (6) y domingo (0)
+    const d = new Date(fecha.getFullYear(), fecha.getMonth(), fecha.getDate());
+    while (n > 0) { d.setDate(d.getDate() + 1); const w = d.getDay(); if (w !== 0 && w !== 6) n--; }
+    return d;
+  }
+  function fechaLimite(compra) { return compra ? sumarHabiles(compra, DIAS_HABILES_ENVIO) : null; }
+  function claveFecha(d) {                      // "2026-11-27" (sirve para ordenar y agrupar); sin fecha → al final
+    return d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` : "9999-99-99";
+  }
+  function textoLimite(d) { return `${DIAS_TXT[d.getDay()]} ${d.getDate()}-${MESES_TXT[d.getMonth()]}`; }   // "VIE 27-NOV"
+  // Después de ordenar: a cada etiqueta le anota "3 de 262" dentro de SU día.
+  function numerarPorDia(paginas) {
+    const tot = {};
+    paginas.forEach(function (p) { const k = claveFecha(p.limite); tot[k] = (tot[k] || 0) + 1; });
+    const pos = {};
+    paginas.forEach(function (p) {
+      if (!p.limite) { p.lim = null; return; }
+      const k = claveFecha(p.limite); pos[k] = (pos[k] || 0) + 1;
+      p.lim = { texto: textoLimite(p.limite), pos: pos[k], total: tot[k] };
+    });
+    return paginas;
+  }
+  // Dibuja el bloque "ENVIAR A MÁS TARDAR · 3 de 262 / VIE 27-NOV" centrado.
+  // yFecha = línea base de la fecha grande (coordenadas PDF, origen abajo).
+  function dibujarLimite(ctx, page, ancho, yFecha, lim, sizeFecha) {
+    const { font, fontBold } = ctx;
+    const cap = textoSeguro(font, `ENVIAR A MÁS TARDAR  ·  ${lim.pos} de ${lim.total}`);
+    const fec = textoSeguro(fontBold, lim.texto);
+    const fw = fontBold.widthOfTextAtSize(fec, sizeFecha), cw = font.widthOfTextAtSize(cap, 8);
+    page.drawText(fec, { x: (ancho - fw) / 2, y: yFecha, size: sizeFecha, font: fontBold, color: PDFLib.rgb(0, 0, 0) });
+    page.drawText(cap, { x: (ancho - cw) / 2, y: yFecha + sizeFecha, size: 8, font, color: PDFLib.rgb(0, 0, 0) });
+  }
+
   function normGuia(v) {                        // etiquetas_shein._norm_guia
     if (v === null || v === undefined) return "";
     if (typeof v === "number") return Number.isInteger(v) ? String(v) : String(v);
@@ -194,7 +269,7 @@
       return out;
     }
   }
-  async function renderPagina(ctx, srcIdx, clip, sclH, items, counter, bannerY, remision) {
+  async function renderPagina(ctx, srcIdx, clip, sclH, items, counter, bannerY, remision, lim) {
     const { outDoc, srcDoc, font } = ctx;
     const page = outDoc.addPage([OUT_W, OUT_H]);
     const srcPage = srcDoc.getPage(srcIdx);
@@ -215,9 +290,12 @@
     // Contador + remisión centrados en el espacio blanco inferior
     const counterFull = textoSeguro(font, remision ? `${counter}  ·  ${remision}` : counter);
     const lastBannerY = bannerY + FONT_SIZE + (items.length - 1) * (FONT_SIZE + 3);
-    const yCounter = (lastBannerY + OUT_H) / 2;
+    // 🆕 (25-nov) Con fecha límite, el pie se reparte: contador arriba y la fecha
+    // hasta abajo (franja 492–542). Sin fecha, queda exactamente como antes.
+    const yCounter = lim ? Math.max(lastBannerY + 16, (lastBannerY + 492) / 2) : (lastBannerY + OUT_H) / 2;
     const cw = font.widthOfTextAtSize(counterFull, FONT_SIZE_COUNTER);
     page.drawText(counterFull, { x: (OUT_W - cw) / 2, y: OUT_H - yCounter, size: FONT_SIZE_COUNTER, font, color: PDFLib.rgb(0, 0, 0) });
+    if (lim) dibujarLimite(ctx, page, OUT_W, 16, lim, 24);
   }
 
   // ── TikTok (etiquetas_tiktok.py) ───────────────────────────────────────────
@@ -233,14 +311,16 @@
     const colSku = findCol(cols, "seller sku", "seller_sku") || findCol(cols, "sku");
     const colQty = findCol(cols, "quantity", "cantidad", "qty");
     const colRem = findCol(cols, "remisi", "remission");
+    const colPaid = findCol(cols, "paid time", "paid");          // 🆕 (25-nov) fecha de compra
     if (!colTracking || !colSku || !colQty) throw new Error(`Columnas no encontradas. Disponibles: ${JSON.stringify(cols)}`);
 
-    const lookup = {}, remisiones = {};
+    const lookup = {}, remisiones = {}, limites = {};
     for (const row of rows) {
       const tid = esNan(row[colTracking]) ? "" : String(row[colTracking]).trim();
       const sku = esNan(row[colSku]) ? "nan" : String(row[colSku]).trim();
       const qty = parseQty(row[colQty]);
       if (!tid) continue;
+      if (colPaid && !(tid in limites)) { const lf = fechaLimite(parseFecha(row[colPaid], "mdy")); if (lf) limites[tid] = lf; }
       if (colRem && !(tid in remisiones)) {
         const rv = esNan(row[colRem]) ? "" : String(row[colRem]).trim();
         if (rv) remisiones[tid] = rv.toUpperCase();
@@ -249,11 +329,11 @@
       const ex = lookup[tid].find(e => e[0] === sku);
       if (ex) ex[1] += qty; else lookup[tid].push([sku, qty]);
     }
-    return { lookup, remisiones };
+    return { lookup, remisiones, limites };
   }
 
   async function procesarTiktok(ctx, excelBytes, remision) {
-    const { lookup, remisiones } = leerMachoteTiktok(excelBytes);
+    const { lookup, remisiones, limites } = leerMachoteTiktok(excelBytes);
     const n = ctx.pdfjs.numPages, paginas = [];
     for (let i = 0; i < n; i++) {
       ctx.progreso(`Leyendo etiqueta ${i + 1}/${n}…`);
@@ -262,15 +342,15 @@
       const tid = m ? m[1] : "";
       const items = lookup[tid] || [["SIN-SKU", 1]];
       const rem = remisiones[tid] || remision.trim().toUpperCase();
-      paginas.push({ idx: i, items, skuSort: items[0][0], tid, remision: rem });
+      paginas.push({ idx: i, items, skuSort: items[0][0], tid, remision: rem, limite: limites[tid] || null });
     }
-    paginas.sort((a, b) => cmp(a.skuSort, b.skuSort));
+    ordenarPaginas(paginas);   // individuales por SKU · múltiples al final (19-oct)
     const total = paginas.length;
     const sinSku = paginas.filter(p => p.items[0][0] === "SIN-SKU").map(p => p.tid);
     for (let o = 0; o < total; o++) {
       ctx.progreso(`Generando ${o + 1}/${total}…`);
       const p = paginas[o];
-      await renderPagina(ctx, p.idx, TK.clip, TK.sclH, p.items, `${o + 1}/${total}`, TK.bannerY, p.remision || null);
+      await renderPagina(ctx, p.idx, TK.clip, TK.sclH, p.items, `${o + 1}/${total}`, TK.bannerY, p.remision || null, p.lim);
     }
     return { total, sin_sku: sinSku, canal: "TIKTOK" };
   }
@@ -342,6 +422,26 @@
     return lookup;
   }
 
+  // 🆕 (25-nov) Fecha límite por guía/pedido, leída de "FECHA DE VENTA" del machote.
+  function leerLimitesShein(excelBytes) {
+    const wb = leerLibro(excelBytes);
+    const { cols, rows } = hojaARegistros(wb, wb.SheetNames[0]);
+    const colGuia  = findColAcento(cols, "numero de guia", "guia", "tracking");
+    const colPed   = findColAcento(cols, "numero de pedido", "pedido");
+    const colFecha = findColAcento(cols, "fecha de venta", "fecha de compra", "fecha de pedido", "fecha");
+    const limites = {};
+    if (!colFecha) return limites;
+    for (const row of rows) {
+      const lf = fechaLimite(parseFecha(row[colFecha], "dmy"));
+      if (!lf) continue;
+      const guia = colGuia ? normGuia(row[colGuia]) : "";
+      const ped  = (colPed && !esNan(row[colPed])) ? String(row[colPed]).trim() : "";
+      if (guia && !(guia in limites)) limites[guia] = lf;
+      if (ped  && !(ped  in limites)) limites[ped]  = lf;
+    }
+    return limites;
+  }
+
   function esPaginaFrontal(txt) {
     if (!txt.trim()) return false;
     const t = txt.toUpperCase();
@@ -351,6 +451,7 @@
 
   async function procesarShein(ctx, excelBytes, remision) {
     const lookup = leerMachoteShein(excelBytes);
+    const limites = leerLimitesShein(excelBytes);
     const n = ctx.pdfjs.numPages;
     const textos = [];
     for (let i = 0; i < n; i++) { ctx.progreso(`Leyendo página ${i + 1}/${n}…`); textos.push(await textoPagina(ctx.pdfjs, i)); }
@@ -393,25 +494,53 @@
         if (tall) { clipB = CLIP_B_TALL; sclB = SCL_B_TALL; bannerB = BANNER_B_TALL; }
         else { clipB = CLIP_B_SHORT; sclB = SCL_B_SHORT; bannerB = BANNER_B_SHORT; }
       }
-      paginas.push({ idx: i, tipoB, clave, items, skuSort: items[0][0], clipB, sclB, bannerB });
+      paginas.push({ idx: i, tipoB, clave, items, skuSort: items[0][0], clipB, sclB, bannerB, limite: limites[clave] || null });
       // Saltar 2 solo si la siguiente página es declaración; si no, saltar 1
       if (i + 1 < n && !esPaginaFrontal(textos[i + 1])) i += 2; else i += 1;
     }
-    paginas.sort((a, b) => cmp(a.skuSort, b.skuSort));
+    ordenarPaginas(paginas);   // individuales por SKU · múltiples al final (19-oct)
     const total = paginas.length;
     const sinSku = paginas.filter(p => p.items[0][0] === "SIN-SKU").map(p => p.clave);
     const rem = remision.trim().toUpperCase() || null;
     for (let o = 0; o < total; o++) {
       ctx.progreso(`Generando ${o + 1}/${total}…`);
       const p = paginas[o];
-      if (p.tipoB) await renderPagina(ctx, p.idx, p.clipB, p.sclB, p.items, `${o + 1}/${total}`, p.bannerB, rem);
-      else         await renderPagina(ctx, p.idx, CLIP_A, SCL_A_H, p.items, `${o + 1}/${total}`, BANNER_A, rem);
+      if (p.tipoB) await renderPagina(ctx, p.idx, p.clipB, p.sclB, p.items, `${o + 1}/${total}`, p.bannerB, rem, p.lim);
+      else         await renderPagina(ctx, p.idx, CLIP_A, SCL_A_H, p.items, `${o + 1}/${total}`, BANNER_A, rem, p.lim);
     }
     return { total, sin_sku: sinSku, canal: "SHEIN" };
   }
 
   // Orden "alfabético" igual que Python (comparación de strings por código de carácter)
   function cmp(a, b) { return a < b ? -1 : a > b ? 1 : 0; }
+
+  // 🆕 (19-oct) Pedido por dirección en la reunión mensual de octubre:
+  //  · Las etiquetas de pedidos INDIVIDUALES (1 pieza) se siguen ordenando por
+  //    SKU — y como el color va dentro del SKU (…-NEG, …-MOR), quedan agrupadas
+  //    por color solas.
+  //  · Las etiquetas de pedidos MÚLTIPLES (más de un SKU, o más de 1 pieza del
+  //    mismo SKU) se separan y van TODAS AL FINAL del listado, también por SKU.
+  //  Se usa en los 3 canales (TikTok, SHEIN, Walmart).
+  function esMultiple(items) {
+    // Múltiple = el pedido trae 2 o más SKUs DISTINTOS (regla del almacén, 19-oct).
+    // Un solo SKU con varias piezas cuenta como individual.
+    if (!items || !items.length) return false;
+    const skus = {};
+    items.forEach(function (it) { skus[String(it[0] || '').trim().toUpperCase()] = 1; });
+    return Object.keys(skus).length > 1;
+  }
+  function ordenarPaginas(paginas) {
+    paginas.sort(function (a, b) {
+      // 🆕 (25-nov) PRIMERO el día límite de envío (lo más urgente arriba; sin fecha al final).
+      const la = claveFecha(a.limite), lb = claveFecha(b.limite);
+      if (la !== lb) return cmp(la, lb);
+      const ma = esMultiple(a.items) ? 1 : 0, mb = esMultiple(b.items) ? 1 : 0;
+      if (ma !== mb) return ma - mb;                         // individuales primero, múltiples al final
+      return cmp(a.skuSort, b.skuSort);                      // dentro de cada grupo: por SKU
+    });
+    numerarPorDia(paginas);
+    return paginas;
+  }
 
   // ════════════════════════════════════════════════════════════════════════════
   // 🆕 (22-sep) WALMART — etiquetas FedEx.
@@ -453,11 +582,19 @@
     const colSku = findCol(cols, "sku");
     const colQty = findCol(cols, "cantidad", "quantity", "qty");
     const colRem = findCol(cols, "remisi", "remission");
+    // 🆕 (25-nov) Walmart YA trae su fecha límite ("Fecha de envío"): se usa tal cual.
+    // Si viniera vacía, se calcula con "Fecha de orden" + 3 días hábiles.
+    const colEnvio = findColAcento(cols, "fecha de envio");
+    const colOrden = findColAcento(cols, "fecha de orden");
     if (!colTrk || !colSku) throw new Error(`Machote de Walmart: no encontré columnas de rastreo/SKU. Disponibles: ${JSON.stringify(cols)}`);
-    const lookup = {}, remisiones = {};
+    const lookup = {}, remisiones = {}, limites = {};
     for (const row of rows) {
       const trk = ultimos12(row[colTrk]);
       if (trk.length < 12) continue;
+      if (!(trk in limites)) {
+        const lf = (colEnvio ? parseFecha(row[colEnvio], "dmy") : null) || (colOrden ? fechaLimite(parseFecha(row[colOrden], "dmy")) : null);
+        if (lf) limites[trk] = lf;
+      }
       const sku = esNan(row[colSku]) ? "nan" : String(row[colSku]).trim();
       const qty = colQty ? parseQty(row[colQty]) : 1;
       if (colRem && !(trk in remisiones)) { const rv = esNan(row[colRem]) ? "" : String(row[colRem]).trim(); if (rv) remisiones[trk] = rv.toUpperCase(); }
@@ -465,7 +602,7 @@
       const ex = lookup[trk].find(e => e[0] === sku);
       if (ex) ex[1] += qty; else lookup[trk].push([sku, qty]);
     }
-    return { lookup, remisiones, validos: new Set(Object.keys(lookup)) };
+    return { lookup, remisiones, limites, validos: new Set(Object.keys(lookup)) };
   }
 
   // Render de una página del PDF a un <canvas> (para leer el código de barras).
@@ -541,7 +678,7 @@
   // Render de una etiqueta Walmart: NO se recorta. Etiqueta completa arriba +
   // franja blanca abajo con el banner (una línea por SKU) + contador y remisión.
   // La letra se ajusta sola para que quepa.
-  async function renderPaginaWalmart(ctx, srcIdx, items, counter, remision) {
+  async function renderPaginaWalmart(ctx, srcIdx, items, counter, remision, lim) {
     const { outDoc, srcDoc, font } = ctx;
     const srcPage = srcDoc.getPage(srcIdx);
     const w = srcPage.getWidth(), h = srcPage.getHeight();
@@ -556,7 +693,8 @@
     let size = 9;
     while (size > 6 && todas.some(function (t) { return font.widthOfTextAtSize(textoSeguro(font, t), size) > usable; })) size -= 0.5;
     const gap = 4;
-    const STRIP = 12 + todas.length * (size + gap);
+    const EXTRA = lim ? 40 : 0;                 // 🆕 (25-nov) espacio para la fecha límite
+    const STRIP = 12 + todas.length * (size + gap) + EXTRA;
     const page = outDoc.addPage([w, h + STRIP]);
     const emb = await outDoc.embedPage(srcPage);
     page.drawPage(emb, { x: 0, y: STRIP, width: w, height: h });
@@ -568,10 +706,11 @@
       page.drawText(s, { x: (w - tw) / 2, y: y, size: size, font: font, color: PDFLib.rgb(0, 0, 0) });
       y -= (size + gap);
     }
+    if (lim) dibujarLimite(ctx, page, w, 10, lim, 20);
   }
 
   async function procesarWalmart(ctx, excelBytes, remision) {
-    const { lookup, remisiones, validos } = leerMachoteWalmart(excelBytes);
+    const { lookup, remisiones, limites, validos } = leerMachoteWalmart(excelBytes);
     const n = ctx.pdfjs.numPages, paginas = [];
     for (let i = 0; i < n; i++) {
       ctx.progreso(`Leyendo etiqueta ${i + 1}/${n}…`);
@@ -579,15 +718,15 @@
       const trk = leerTrackingBarcode(canvas, validos);
       const items = (trk && lookup[trk]) ? lookup[trk] : [["SIN-SKU", 1]];
       const rem = (trk && remisiones[trk]) || (remision || "").trim().toUpperCase();
-      paginas.push({ idx: i, items: items, skuSort: items[0][0], trk: trk, remision: rem });
+      paginas.push({ idx: i, items: items, skuSort: items[0][0], trk: trk, remision: rem, limite: (trk && limites[trk]) || null });
     }
-    paginas.sort(function (a, b) { return cmp(a.skuSort, b.skuSort); });
+    ordenarPaginas(paginas);   // individuales por SKU · múltiples al final (19-oct)
     const total = paginas.length;
     const sinSku = paginas.filter(function (p) { return p.items[0][0] === "SIN-SKU"; }).map(function (p) { return p.trk || ("pág " + (p.idx + 1)); });
     for (let o = 0; o < total; o++) {
       ctx.progreso(`Generando ${o + 1}/${total}…`);
       const p = paginas[o];
-      await renderPaginaWalmart(ctx, p.idx, p.items, `${o + 1}/${total}`, p.remision || null);
+      await renderPaginaWalmart(ctx, p.idx, p.items, `${o + 1}/${total}`, p.remision || null, p.lim);
     }
     return { total: total, sin_sku: sinSku, canal: "WALMART" };
   }
@@ -649,7 +788,8 @@
     const srcDoc = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
     const outDoc = await PDFLib.PDFDocument.create();
     const font = await outDoc.embedFont(PDFLib.StandardFonts.Helvetica);
-    const ctx = { pdfjs, srcDoc, outDoc, font, progreso };
+    const fontBold = await outDoc.embedFont(PDFLib.StandardFonts.HelveticaBold);   // 🆕 (25-nov) fecha límite
+    const ctx = { pdfjs, srcDoc, outDoc, font, fontBold, progreso };
 
     let stats;
     try {
@@ -667,5 +807,5 @@
   }
 
   root.EtiquetasMotor = { cargarCatalogo, getDesc, limpiarDesc, limpiarSkuShein, detectarCanal, procesar,
-                          _interno: { leerMachoteTiktok, leerMachoteShein, textoPagina, maxDibujoY, abrirPdfjs } };
+                          _interno: { leerMachoteTiktok, leerMachoteShein, leerLimitesShein, leerMachoteWalmart, parseFecha, sumarHabiles, fechaLimite, textoLimite, textoPagina, maxDibujoY, abrirPdfjs } };
 })(typeof window !== "undefined" ? window : globalThis);
