@@ -148,46 +148,18 @@
 <header>
   <div class="head-row">
     <div class="brand">CERO<span>//</span>CERO <span>· Tablero eCommerce</span></div>
-    <div class="meta" id="ultima">Cargando…</div>
+    <div class="meta" id="ultima">Etiquetas SHEIN, TikTok &amp; Walmart</div>
   </div>
   <nav role="tablist" aria-label="Secciones">
-    <button class="tab" role="tab" id="tab-ml" aria-selected="true" aria-controls="sec-ml">Devoluciones Mercado Libre <span class="pill" id="pill-ml">0</span></button>
-    <button class="tab" role="tab" id="tab-etq" aria-selected="false" aria-controls="sec-etq">Etiquetas SHEIN, TikTok &amp; Walmart <span class="pill" id="pill-etq">0</span></button>
+    <button class="tab" role="tab" id="tab-etq" aria-selected="true" aria-controls="sec-etq">Etiquetas SHEIN, TikTok &amp; Walmart <span class="pill" id="pill-etq">0</span></button>
     <button class="tab" role="tab" id="tab-tsem" aria-selected="false" aria-controls="sec-etq-tablero">Tablero de etiquetas</button>
-    <button class="tab" role="tab" id="tab-amz" aria-selected="false" aria-controls="sec-amz">Devoluciones Amazon <span class="pill soon">Próximamente</span></button>
   </nav>
 </header>
 
 <main>
 
-  <!-- ═══ 1. Devoluciones Mercado Libre ═══════════════════════ -->
-  <section id="sec-ml" role="tabpanel" aria-labelledby="tab-ml">
-    <div id="banner"></div>
-    <div class="label">Devoluciones que llegan a tu almacén</div>
-    <div class="row">
-      <div class="card urg">
-        <div class="card-head"><span class="card-title">Urgentes</span><span class="count" id="count-urgentes">0</span></div>
-        <div class="desc">Vencen hoy o ya vencieron — necesitan atención ahora.</div>
-        <div class="lista" id="lista-urgentes"></div>
-      </div>
-      <div class="card">
-        <div class="card-head"><span class="card-title">Próximas por atender</span><span class="count" id="count-proximas">0</span></div>
-        <div class="desc">Tienen fecha límite (3 días para "Ya la revisé"), pero todavía no es hoy.</div>
-        <div class="lista" id="lista-proximas"></div>
-      </div>
-    </div>
-
-    <!-- 🆕 (18-sep): Comparativa histórica — llegaron vs debían llegar -->
-    <div class="label" style="margin-top:22px;">Comparativa histórica — llegaron vs debían llegar</div>
-    <div class="card">
-      <div class="card-head"><span class="card-title">Por semana</span></div>
-      <div class="desc">Cuántas devoluciones dijo ML que debían llegar al almacén vs cuántas llegaron de verdad (ya escaneadas). Empieza a llenarse desde hoy; sirve para detectar si se pierde algo en el camino.</div>
-      <div id="comparativa-tabla" style="margin-top:10px;overflow-x:auto;"></div>
-    </div>
-  </section>
-
   <!-- ═══ 2. Etiquetas SHEIN & TikTok ═════════════════════════ -->
-  <section id="sec-etq" role="tabpanel" aria-labelledby="tab-etq" hidden>
+  <section id="sec-etq" role="tabpanel" aria-labelledby="tab-etq">
     <div class="etq">
 
       <div class="card">
@@ -255,16 +227,6 @@
     </div>
   </section>
 
-  <!-- ═══ 3. Devoluciones Amazon (reservado) ══════════════════ -->
-  <section id="sec-amz" role="tabpanel" aria-labelledby="tab-amz" hidden>
-    <div class="label">Devoluciones que llegan a tu almacén</div>
-    <div class="row reservado">
-      <div class="card"><div class="card-head"><span class="card-title">Urgentes</span><span class="count">—</span></div><div class="desc">Misma tarjeta que en Mercado Libre. Se llenará cuando conectemos la API de Amazon.</div></div>
-      <div class="card"><div class="card-head"><span class="card-title">Próximas por atender</span><span class="count">—</span></div><div class="desc">Misma tarjeta que en Mercado Libre. Se llenará cuando conectemos la API de Amazon.</div></div>
-    </div>
-    <div class="nota"><b>Espacio reservado.</b> Se construye más adelante y funcionará igual que Mercado Libre: un motor que consulta Amazon y aquí se ven las devoluciones urgentes y próximas con su botón <b>Registrar</b>. Dejar la pestaña visible es a propósito: el equipo ya sabe dónde va a estar.</div>
-  </section>
-
 </main>
 
 <!-- Librerías del motor de etiquetas (pdf.js · pdf-lib · SheetJS · JSZip) -->
@@ -285,123 +247,13 @@
     try { localStorage.setItem('tablero-tab', tab.id); } catch (e) {}
   }
   tabs.forEach(t => t.addEventListener('click', () => abrirTab(t)));
-  try { const g = localStorage.getItem('tablero-tab'); const t = g && document.getElementById(g); if (t) abrirTab(t); } catch (e) {}
+  try { const g = localStorage.getItem('tablero-tab'); const t = g && document.getElementById(g); abrirTab(t || document.getElementById('tab-etq')); } catch (e) {}
 
-  // ═══ 1. Devoluciones ML (sin cambios de lógica) ═══════════
+  // ═══ 1. (1-dic-2026) Devoluciones de Mercado Libre y Amazon retiradas del tablero: desde el 19-nov las lleva Alejandro.
+  //     El motor de devoluciones ML sigue existiendo aparte; aquí solo quedan las etiquetas.
   const REFRESCO_MS = 5 * 60 * 1000;
-  const MESES = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
-  // Web app del scanner (mismo endpoint; el registro entra por action=registrarDevolucionFull).
+  // Web app del scanner (registro compartido de lotes de etiquetas: registrarLote / listarLotes).
   const BRIDGE_URL = 'https://script.google.com/macros/s/AKfycbzyt2_OBXDiGStpeyTAkQGBAG_wWGI_GP24swuGLcAI1S9LnCWwEmhPHQul2CGsDw/exec';
-  // Motor (Apps Script) que jala las devoluciones de ML y las sirve. Refresca el token solo.
-  const MOTOR_URL = 'https://script.google.com/macros/s/AKfycbwx-Qsark2dwqGE1QeWKZl665uWFX4OtHR_cER0cxKnKRQzM3UpS1SlW_geWMXT6xJm/exec';
-  let DATOS = [];
-
-  async function registrar(idx) {
-    const item = DATOS[idx];
-    const card = document.getElementById("item-" + idx);
-    const btn = card.querySelector(".btn-reg");
-    const rem = card.querySelector(".rem-input").value.trim();
-    const status = card.querySelector(".reg-status");
-    if (!item.guia) { status.textContent = "⚠️ esta no trae guía todavía"; return; }
-    btn.disabled = true; status.textContent = "Registrando…";
-    const payload = JSON.stringify({ action: "registrarDevolucionFull", guia: item.guia, pedido: item.order_id, sku: item.sku, cantidad: item.cantidad || 1, remision: rem, motivo: item.motivo, canal: "FULL" });
-    try {
-      const res = await fetch(BRIDGE_URL, { method: "POST", redirect: "follow", body: payload });
-      const data = await res.json();
-      if (data.ok) status.textContent = "✓ Registrada" + (rem ? " · Rem " + rem : " (sin remisión aún)");
-      else { status.textContent = "❌ " + (data.error || "error"); btn.disabled = false; }
-    } catch (e) { status.textContent = "❌ error de red"; btn.disabled = false; }
-  }
-  function fechaBonita(iso) { if (!iso) return ""; const p = iso.split("-"); return `${p[2]}/${MESES[(+p[1])-1]}`; }
-  function nivel(d) { if (d === null || d === undefined) return ""; if (d <= 0) return "urgent"; if (d <= 1) return "warn"; return ""; }
-  function textoReloj(d) { if (d === null || d === undefined) return "sin fecha"; if (d < 0) return `venció hace ${Math.abs(d)} d`; if (d === 0) return "vence HOY"; if (d === 1) return "queda 1 día"; return `quedan ${d} días`; }
-  function cardItem(i) {
-    const idx = i._idx, nv = nivel(i.dias_restantes);
-    return `<div class="item ${nv}" id="item-${idx}">
-      <div class="prod">${i.producto || "(producto sin nombre)"}</div>
-      <div class="sub">${i.sku || ""}${i.cantidad ? " ×" + i.cantidad : ""} · <a href="https://www.mercadolibre.com.mx/ventas/${i.order_id}/detalle" target="_blank">Pedido ${i.order_id}</a></div>
-      <div class="reloj-linea">${textoReloj(i.dias_restantes)} · vence ${fechaBonita(i.vence)}</div>
-      <div class="registro">
-        <span class="guia">Guía devolución: <b>${i.guia || "—"}</b></span>
-        <input class="rem-input" placeholder="N° de remisión (Odoo)">
-        <button class="btn-reg" onclick="registrar(${idx})">Registrar</button>
-        <span class="reg-status"></span>
-      </div></div>`;
-  }
-  function pintar(items) {
-    DATOS = items;
-    const urg = [], prox = [];
-    items.forEach((it, idx) => { it._idx = idx; ((it.dias_restantes ?? 99) <= 0 ? urg : prox).push(it); });
-    document.getElementById("count-urgentes").textContent = urg.length;
-    document.getElementById("count-proximas").textContent = prox.length;
-    document.getElementById("pill-ml").textContent = urg.length + prox.length;
-    const vacio = `<div class="vacio">Nada por aquí ahora mismo.</div>`;
-    document.getElementById("lista-urgentes").innerHTML = urg.length ? urg.map(cardItem).join("") : vacio;
-    document.getElementById("lista-proximas").innerHTML = prox.length ? prox.map(cardItem).join("") : vacio;
-  }
-  async function cargar() {
-    try {
-      const r = await fetch(MOTOR_URL + "?_=" + Date.now(), { redirect: "follow" });
-      if (!r.ok) throw new Error(r.status);
-      const d = await r.json();
-      document.getElementById("banner").innerHTML = "";
-      document.getElementById("ultima").textContent = "Devoluciones ML: " + new Date(d.generado).toLocaleString("es-MX");
-      pintar(d.por_revisar || []);
-    } catch (e) {
-      document.getElementById("banner").innerHTML = "Todavía no hay datos (no se pudo leer el motor). Es normal si el actualizador no ha corrido aún.";
-      document.getElementById("ultima").textContent = "Sin datos de devoluciones todavía";
-    }
-  }
-  cargar();
-  setInterval(cargar, REFRESCO_MS);
-
-  // 🆕 (18-sep): Comparativa histórica (llegaron vs debían). Lee el resumen
-  // por semana del backend del scanner (?action=comparativaFull), que acumula
-  // lo que ML marca y lo cruza con lo que ya llegó/se escaneó.
-  function etiquetaSemana_(lunesStr) {
-    try {
-      const p = String(lunesStr).split("-");
-      const lun = new Date(+p[0], +p[1] - 1, +p[2], 12);
-      const vie = new Date(lun); vie.setDate(vie.getDate() + 4);
-      const meses = ["ene","feb","mar","abr","may","jun","jul","ago","sep","oct","nov","dic"];
-      return "Sem " + lun.getDate() + "–" + vie.getDate() + " " + meses[vie.getMonth()];
-    } catch (e) { return lunesStr; }
-  }
-  async function cargarComparativa_() {
-    const cont = document.getElementById("comparativa-tabla");
-    if (!cont) return;
-    try {
-      const r = await fetch(BRIDGE_URL + "?action=comparativaFull&_=" + Date.now(), { redirect: "follow" });
-      const d = await r.json();
-      const semanas = (d && d.semanas) || [];
-      if (!semanas.length) {
-        cont.innerHTML = '<div class="vacio" style="padding:14px;color:#999;font-size:13px;">Todavía no hay historial. Se irá llenando conforme ML marque devoluciones y lleguen al almacén.</div>';
-        return;
-      }
-      let html = '<table style="width:100%;border-collapse:collapse;font-size:14px;">' +
-        '<thead><tr>' +
-        '<th style="text-align:left;padding:10px;border-bottom:1px solid #e8e8e8;">Semana</th>' +
-        '<th style="text-align:center;padding:10px;border-bottom:1px solid #e8e8e8;">Debían llegar</th>' +
-        '<th style="text-align:center;padding:10px;border-bottom:1px solid #e8e8e8;">Llegaron</th>' +
-        '<th style="text-align:center;padding:10px;border-bottom:1px solid #e8e8e8;">Faltan</th>' +
-        '</tr></thead><tbody>';
-      semanas.forEach(function (s) {
-        const faltanColor = (s.faltan > 0) ? "#C0392B" : "#1E9E4C";
-        html += '<tr>' +
-          '<td style="text-align:left;padding:10px;border-bottom:1px solid #f0f0f0;font-weight:700;">' + etiquetaSemana_(s.semana) + '</td>' +
-          '<td style="text-align:center;padding:10px;border-bottom:1px solid #f0f0f0;font-weight:900;font-size:18px;">' + s.debian + '</td>' +
-          '<td style="text-align:center;padding:10px;border-bottom:1px solid #f0f0f0;font-weight:900;font-size:18px;color:#1E9E4C;">' + s.llegaron + '</td>' +
-          '<td style="text-align:center;padding:10px;border-bottom:1px solid #f0f0f0;font-weight:900;font-size:18px;color:' + faltanColor + ';">' + s.faltan + '</td>' +
-          '</tr>';
-      });
-      html += '</tbody></table>';
-      cont.innerHTML = html;
-    } catch (e) {
-      cont.innerHTML = '<div class="vacio" style="padding:14px;color:#999;font-size:13px;">No se pudo cargar la comparativa.</div>';
-    }
-  }
-  cargarComparativa_();
-  setInterval(cargarComparativa_, REFRESCO_MS);
 
   // ═══ 2. Etiquetas ═════════════════════════════════════════
   pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
