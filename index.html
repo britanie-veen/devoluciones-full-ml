@@ -248,7 +248,7 @@
 <!-- 🆕 (22-sep): lector de código de barras para las etiquetas de Walmart (FedEx),
      que son imágenes sin texto. Solo lo usa el flujo de Walmart. -->
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
-<script src="./js/etiquetas.js?v=20261201-guias"></script>
+<script src="./js/etiquetas.js?v=20261201-cortes"></script>
 
 <script>
   // ═══ Pestañas ═════════════════════════════════════════════
@@ -337,6 +337,7 @@
   let REGISTROS_ALL = [];   // TODO el historial del backend (para el tablero semanal/mensual)
   let semanaOffset = 0;     // 0 = semana actual, -1 = anterior, etc.
   let FILTRO = '';
+  let CORTES = {};          // 🆕 (1-dic) id del corte → { impreso, impresoPor, reimpresiones } (lo que el almacén imprimió desde Tableros)
 
   function leerLocal() { try { return JSON.parse(localStorage.getItem(LS_REG) || '[]').filter(vigente); } catch (e) { return []; } }
   function guardarLocal(arr) { try { localStorage.setItem(LS_REG, JSON.stringify(arr.filter(vigente).slice(0, 500))); } catch (e) {} }
@@ -349,6 +350,10 @@
         const d = await r.json();
         if (d.ok && Array.isArray(d.registros)) { remotos = d.registros; origen = 'Registro compartido (Apps Script).'; }
       } catch (e) { origen = 'Sin conexión al registro compartido; mostrando la copia local.'; }
+      try {   // 🆕 (1-dic): cortes subidos al almacén y si ya se imprimieron (misma lista que Tableros → Etiquetas)
+        const c = await (await fetch(REGISTRO_URL + '?action=listarCortes&_=' + Date.now(), { redirect: 'follow' })).json();
+        if (c && c.ok && Array.isArray(c.cortes)) { CORTES = {}; c.cortes.forEach(x => { CORTES[x.id] = x; }); }
+      } catch (e) { /* se queda lo que había */ }
     }
     const locales = leerLocal();
     const vistos = new Set();
@@ -361,26 +366,30 @@
     pintarTablero();
   }
 
-  // 🆕 (1-dic): además del registro, el lote viaja COMPLETO al motor del Scanner: PDF procesado (base64)
-  // y lista de guías en el orden del PDF. El motor lo guarda en Drive (Evidencias/Etiquetas/canal/mes) y
-  // el almacén lo imprime desde Tableros; lo que vaya imprimiendo se ve aquí como "impresas / faltan".
-  // Devuelve true si el motor lo recibió (si no, el PDF ya se descargó y solo se avisa).
+  // 🆕 (1-dic): además del registro ligero (registrarLote, para esta lista), el corte viaja COMPLETO al motor del
+  // Scanner con la acción subirCorte (la misma que usa la pestaña 🏷️ Etiquetas de Tableros desde el 30-nov):
+  // el PDF procesado se guarda en Drive (Evidencias/Etiquetas/canal/mes), el almacén lo imprime UNA vez desde
+  // Tableros y el motor avisa en Slack (#almacen-etiquetas). Aquí se ve después si ya lo imprimieron.
+  // Devuelve { ok, aviso }: ok=false → el PDF ya se descargó y se avisa que lo manden por Slack esta vez.
   async function anotarLote(lote, pdfB64) {
-    const ligero = Object.assign({}, lote); delete ligero.guias;
+    const ligero = Object.assign({}, lote); delete ligero.remisiones; delete ligero.limite;
     const arr = leerLocal(); arr.unshift(ligero); guardarLocal(arr);
-    let recibido = false;
+    let ok = false, aviso = '';
     if (REGISTRO_URL) {
+      try { await fetch(REGISTRO_URL, { method: 'POST', redirect: 'follow', body: JSON.stringify({ action: 'registrarLote', ...ligero }) }); } catch (e) { /* queda en la copia local */ }
       try {
-        const r = await fetch(REGISTRO_URL, { method: 'POST', redirect: 'follow', body: JSON.stringify({ action: 'registrarLote', ...lote, pdf_b64: pdfB64 || '' }) });
-        const d = await r.json(); recibido = !!(d && d.ok);
-        if (d && d.pdf) lote.pdf = d.pdf;
-      } catch (e) { /* queda en la copia local; se verá cuando vuelva la red */ }
+        const r = await fetch(REGISTRO_URL, { method: 'POST', redirect: 'follow', body: JSON.stringify({
+          action: 'subirCorte', id: lote.id, canal: lote.canal, etiquetas: lote.etiquetas, remisiones: lote.remisiones || [],
+          quien: lote.operadora || '', sin_sku: lote.sin_sku, limite: lote.limite || '', archivo: lote.archivo, pdfB64: pdfB64 || '' }) });
+        const d = await r.json(); ok = !!(d && d.ok); aviso = (d && d.aviso) || '';
+        if (ok) CORTES[lote.id] = { impreso: '', impresoPor: '', reimpresiones: 0 };
+      } catch (e) { /* el motor no contestó: se avisa abajo */ }
     }
-    REGISTROS.unshift(lote);
-    REGISTROS_ALL.unshift(lote);
+    REGISTROS.unshift(ligero);
+    REGISTROS_ALL.unshift(ligero);
     pintarRegistro(lote.id);
     pintarTablero();
-    return recibido;
+    return { ok, aviso };
   }
   function bytesABase64(bytes) {   // por trozos, para no reventar la pila con PDFs grandes
     const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
@@ -419,15 +428,14 @@
       if (t !== diaActual) { if (diaActual) html += '</ul>'; html += `<div class="dia">${t}</div><ul class="log">`; diaActual = t; }
       const hh = f.getHours() % 12 || 12, mm = String(f.getMinutes()).padStart(2, '0'), ap = f.getHours() < 12 ? 'am' : 'pm';
       const sin = +x.sin_sku > 0 ? ` · <b>${x.sin_sku} sin SKU</b>` : '';
-      // 🆕 (1-dic): lo que el almacén ya imprimió desde Tableros del Scanner (solo lotes que viajaron con PDF)
+      // 🆕 (1-dic): si el corte llegó al almacén, aquí se ve si ya lo imprimieron desde Tableros del Scanner
       let imp = '';
-      if (x.pdf) {
-        const tot = +x.etiquetas || 0, n = +x.impresas_n || 0, faltan = Math.max(0, tot - n);
-        const faltantes = Array.isArray(x.faltan) ? x.faltan : [];
-        const cls = n >= tot && tot > 0 ? 'ok' : n > 0 ? 'parcial' : 'cero';
-        imp = `<div class="imp ${cls}">Impresas <b>${n} / ${tot}</b>${faltan ? ` · faltan ${faltan}` : ' · completo'}` +
-          (faltantes.length ? ` <details><summary>ver cuáles</summary><div class="faltan">${faltantes.map(g => `<span>${g}</span>`).join('')}</div></details>` : '') +
-          ` · <a href="${x.pdf}" target="_blank" rel="noopener">PDF</a></div>`;
+      const c = CORTES[x.id];
+      if (c) {
+        if (c.impreso) {
+          const fi = new Date(c.impreso), hi = fi.getHours() % 12 || 12, mi = String(fi.getMinutes()).padStart(2, '0'), api = fi.getHours() < 12 ? 'am' : 'pm';
+          imp = `<div class="imp ok"><b>🖨 Impreso</b> ${c.impresoPor ? 'por ' + c.impresoPor + ' · ' : ''}${hi}:${mi}${api}${c.reimpresiones ? ` · ${c.reimpresiones} reimpr.` : ''}</div>`;
+        } else imp = `<div class="imp cero"><b>Sin imprimir</b> · ya está en Tableros del Scanner</div>`;
       }
       const nombreCanal = x.canal === 'SHEIN' ? 'SHEIN' : x.canal === 'WALMART' ? 'Walmart' : 'TikTok';
       html += `<li class="${x.id === nuevoId ? 'nuevo' : ''}"><span class="canal ${x.canal === 'SHEIN' ? 'shein' : ''}">${nombreCanal}</span>
@@ -540,9 +548,9 @@
       s.textContent = msg + ' · enviando al almacén…';
       const ok = await anotarLote({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), fecha: new Date().toISOString(),
         canal: st.canal, etiquetas: st.total, remision: remision.toUpperCase(), operadora, sin_sku: st.sin_sku.length, archivo: r.nombreArchivo,
-        guias: st.guias || [] }, bytesABase64(r.pdfBytes));
-      s.textContent = msg + (ok ? ' · ✓ enviado al almacén (Tableros del Scanner)' : ' · ⚠️ no llegó al almacén: mándalo por Slack esta vez');
-      if (!ok) s.className = 'salida err';
+        remisiones: (st.remisiones && st.remisiones.length) ? st.remisiones : (remision ? [remision.toUpperCase()] : []), limite: st.limite || '' }, bytesABase64(r.pdfBytes));
+      s.textContent = msg + (ok.ok ? ' · ✓ enviado al almacén (Tableros del Scanner)' + (ok.aviso === 'enviado' ? ' · aviso en Slack' : '') : ' · ⚠️ no llegó al almacén: mándalo por Slack esta vez');
+      if (!ok.ok) s.className = 'salida err';
     } catch (err) {
       s.className = 'salida err'; s.textContent = 'Error: ' + (err.message || err);
       console.error(err);

@@ -169,6 +169,15 @@
   }
   function textoLimite(d) { return `${DIAS_TXT[d.getDay()]} ${d.getDate()}-${MESES_TXT[d.getMonth()]}`; }   // "VIE 27-NOV"
   // Después de ordenar: a cada etiqueta le anota "3 de 262" dentro de SU día.
+  // 🆕 (30-nov-2026) Tableros del Scanner: qué remisiones trae el corte y su fecha límite más próxima.
+  function resumenCorte(paginas, remision) {
+    const fija = String(remision || "").trim().toUpperCase(), set = {}; let lim = "";
+    paginas.forEach(function (p) {
+      const rm = String(p.remision || fija || "").trim().toUpperCase(); if (rm) set[rm] = 1;
+      if (p.limite) { const k = claveFecha(p.limite); if (!lim || k < lim) lim = k; }
+    });
+    return { remisiones: Object.keys(set).sort(), limite: lim };
+  }
   function numerarPorDia(paginas) {
     const tot = {};
     paginas.forEach(function (p) { const k = claveFecha(p.limite); tot[k] = (tot[k] || 0) + 1; });
@@ -352,9 +361,7 @@
       const p = paginas[o];
       await renderPagina(ctx, p.idx, TK.clip, TK.sclH, p.items, `${o + 1}/${total}`, TK.bannerY, p.remision || null, p.lim);
     }
-    // 🆕 (1-dic): guías en el ORDEN del PDF final, para el registro compartido (impresas / faltan)
-    const guias = paginas.map(p => p.tid || ("pág " + (p.idx + 1)));
-    return { total, sin_sku: sinSku, canal: "TIKTOK", guias };
+    return Object.assign({ total, sin_sku: sinSku, canal: "TIKTOK" }, resumenCorte(paginas, remision));
   }
 
   // ── SHEIN (etiquetas_shein.py) ─────────────────────────────────────────────
@@ -510,8 +517,7 @@
       if (p.tipoB) await renderPagina(ctx, p.idx, p.clipB, p.sclB, p.items, `${o + 1}/${total}`, p.bannerB, rem, p.lim);
       else         await renderPagina(ctx, p.idx, CLIP_A, SCL_A_H, p.items, `${o + 1}/${total}`, BANNER_A, rem, p.lim);
     }
-    const guias = paginas.map(p => p.clave || ("pág " + (p.idx + 1)));   // 🆕 (1-dic) orden del PDF final
-    return { total, sin_sku: sinSku, canal: "SHEIN", guias };
+    return Object.assign({ total, sin_sku: sinSku, canal: "SHEIN" }, resumenCorte(paginas, remision));
   }
 
   // Orden "alfabético" igual que Python (comparación de strings por código de carácter)
@@ -731,8 +737,7 @@
       const p = paginas[o];
       await renderPaginaWalmart(ctx, p.idx, p.items, `${o + 1}/${total}`, p.remision || null, p.lim);
     }
-    const guias = paginas.map(function (p) { return p.trk || ("pág " + (p.idx + 1)); });   // 🆕 (1-dic) orden del PDF final
-    return { total: total, sin_sku: sinSku, canal: "WALMART", guias: guias };
+    return Object.assign({ total: total, sin_sku: sinSku, canal: "WALMART" }, resumenCorte(paginas, remision));
   }
 
   // ── Detección de canal (app.py) ────────────────────────────────────────────
