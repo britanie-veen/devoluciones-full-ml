@@ -186,6 +186,7 @@
           <button class="chip" aria-pressed="false" data-f="TIKTOK">TikTok</button>
           <button class="chip" aria-pressed="false" data-f="SHEIN">SHEIN</button>
           <button class="chip" aria-pressed="false" data-f="WALMART">Walmart</button>
+          <button class="chip" aria-pressed="false" data-f="ML">Mercado Libre</button>
         </div>
         <div id="registro-lista"><div class="vacio">Todavía no hay lotes procesados.</div></div>
         <div class="origen" id="registro-origen"></div>
@@ -211,6 +212,22 @@
           </div>
           <button class="btn big" id="b-proc" type="submit">Procesar etiquetas</button>
           <div class="salida" id="salida">El PDF se descarga, el lote se anota en el registro y se envía al almacén (Tableros del Scanner).</div>
+        </form>
+
+        <!-- 🆕 (1-dic): Mercado Libre llega ya procesado; aquí solo se sube el PDF tal cual y se manda al almacén (Tableros del Scanner → Etiquetas) -->
+        <form id="form-ml" class="campos" style="margin-top:28px;padding-top:22px;border-top:1px solid var(--line)">
+          <div><span class="card-title" style="font-size:18px">Mercado Libre · PDF ya procesado</span>
+            <div class="desc" style="margin-top:6px">Las etiquetas de Mercado Libre ya vienen listas: sube el PDF tal cual y se manda al almacén para imprimirlo desde Tableros del Scanner.</div></div>
+          <div>
+            <span class="flabel">PDF de etiquetas de Mercado Libre</span>
+            <div class="drop" id="d-ml"><input type="file" id="f-ml" name="pdfml" accept=".pdf" required><div class="t">Selecciona o arrastra el PDF</div><div class="f" id="n-ml"></div></div>
+          </div>
+          <div class="dos">
+            <div><span class="flabel">Remisión</span><input class="input" id="f-ml-rem" name="remisionml" placeholder="Ej: S13205" style="width:100%" autocomplete="off" required></div>
+            <div><span class="flabel">Operadora</span><input class="input" id="f-ml-op" placeholder="Tu nombre" style="width:100%" autocomplete="off"></div>
+          </div>
+          <button class="btn big" id="b-ml" type="submit">Enviar al almacén</button>
+          <div class="salida" id="salida-ml">No se cambia nada del PDF: se cuenta cuántas etiquetas trae y se manda al almacén.</div>
         </form>
 
         <div class="cat"><span id="cat-txt">Catálogo: cargando…</span><a href="https://github.com/britanie-veen/devoluciones-full-ml/actions/workflows/catalogo.yml" target="_blank" rel="noopener">Sincronizar</a></div>
@@ -437,7 +454,7 @@
           imp = `<div class="imp ok"><b>🖨 Impreso</b> ${c.impresoPor ? 'por ' + c.impresoPor + ' · ' : ''}${hi}:${mi}${api}${c.reimpresiones ? ` · ${c.reimpresiones} reimpr.` : ''}</div>`;
         } else imp = `<div class="imp cero"><b>Sin imprimir</b> · ya está en Tableros del Scanner</div>`;
       }
-      const nombreCanal = x.canal === 'SHEIN' ? 'SHEIN' : x.canal === 'WALMART' ? 'Walmart' : 'TikTok';
+      const nombreCanal = nomCanal(x.canal);
       html += `<li class="${x.id === nuevoId ? 'nuevo' : ''}"><span class="canal ${x.canal === 'SHEIN' ? 'shein' : ''}">${nombreCanal}</span>
         <div><div class="q">${x.etiquetas}<small>etiquetas</small></div><div class="r">${x.remision ? `Remisión <b>${x.remision}</b>` : 'Sin remisión'}${x.operadora ? ' · ' + x.operadora : ''}${sin}</div>${imp}</div>
         <div class="h"><b>${hh}:${mm}</b>${ap}</div></li>`;
@@ -446,8 +463,8 @@
   }
 
   // ── Tablero semanal de etiquetas (por día · corte · canal)
-  const CANALES_T = ['SHEIN', 'TIKTOK', 'WALMART'];
-  const nomCanal = c => c === 'SHEIN' ? 'SHEIN' : c === 'WALMART' ? 'Walmart' : 'TikTok';
+  const CANALES_T = ['SHEIN', 'TIKTOK', 'WALMART', 'ML'];   // (1-dic) + Mercado Libre (PDF ya procesado)
+  function nomCanal(c) { return c === 'SHEIN' ? 'SHEIN' : c === 'WALMART' ? 'Walmart' : c === 'ML' ? 'Mercado Libre' : 'TikTok'; }
   function lunesDe(offset) {
     const hoy = new Date(), lun = new Date(hoy);
     lun.setDate(hoy.getDate() - ((hoy.getDay() + 6) % 7) + offset * 7);
@@ -515,11 +532,43 @@
     d.addEventListener('dragleave', e => { if (d.contains(e.relatedTarget)) return; d.classList.remove('over'); });
     d.addEventListener('drop', e => { e.preventDefault(); d.classList.remove('over'); const x = e.dataTransfer.files[0]; if (x) { const dt = new DataTransfer(); dt.items.add(x); f.files = dt.files; n.textContent = x.name; } });
   }
-  zona('d-pdf', 'f-pdf', 'n-pdf'); zona('d-xl', 'f-xl', 'n-xl');
+  zona('d-pdf', 'f-pdf', 'n-pdf'); zona('d-xl', 'f-xl', 'n-xl'); zona('d-ml', 'f-ml', 'n-ml');
 
   const opInput = document.getElementById('f-op');
   try { opInput.value = localStorage.getItem('tablero-operadora') || ''; } catch (e) {}
   opInput.addEventListener('change', () => { try { localStorage.setItem('tablero-operadora', opInput.value.trim()); } catch (e) {} });
+  const opMl = document.getElementById('f-ml-op');   // (1-dic) misma operadora en los dos formularios
+  opMl.value = opInput.value;
+  opMl.addEventListener('change', () => { opInput.value = opMl.value.trim(); opInput.dispatchEvent(new Event('change')); });
+  opInput.addEventListener('change', () => { opMl.value = opInput.value; });
+
+  // 🆕 (1-dic): Mercado Libre — el PDF ya viene procesado; se cuenta cuántas páginas (etiquetas) trae y se manda al almacén tal cual.
+  document.getElementById('form-ml').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    const btn = document.getElementById('b-ml'), s = document.getElementById('salida-ml');
+    const pdf = document.getElementById('f-ml').files[0];
+    const remision = document.getElementById('f-ml-rem').value.trim().toUpperCase();
+    const operadora = opMl.value.trim();
+    if (!pdf) { s.className = 'salida err'; s.textContent = 'Sube el PDF de Mercado Libre.'; return; }
+    if (!remision) { s.className = 'salida err'; s.textContent = 'Escribe la remisión.'; return; }
+    btn.disabled = true; btn.textContent = 'Enviando…'; s.className = 'salida'; s.textContent = 'Leyendo el PDF…';
+    try {
+      const bytes = new Uint8Array(await pdf.arrayBuffer());
+      const doc = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
+      const n = doc.getPageCount();
+      s.textContent = `${n} etiquetas · remisión ${remision} · enviando al almacén…`;
+      const ok = await anotarLote({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), fecha: new Date().toISOString(),
+        canal: 'ML', etiquetas: n, remision, operadora, sin_sku: 0, archivo: pdf.name, remisiones: [remision], limite: '' }, bytesABase64(bytes));
+      s.className = ok.ok ? 'salida ok' : 'salida err';
+      s.textContent = `✓ ${n} etiquetas · Mercado Libre · ${remision}` + (ok.ok ? ' · ✓ enviado al almacén (Tableros del Scanner)' + (ok.aviso === 'enviado' ? ' · aviso en Slack' : '') : ' · ⚠️ no llegó al almacén: mándalo por Slack esta vez');
+      if (ok.ok) { document.getElementById('f-ml').value = ''; document.getElementById('n-ml').textContent = ''; document.getElementById('f-ml-rem').value = ''; }
+    } catch (err) {
+      s.className = 'salida err'; s.textContent = 'Error: ' + (err.message || err);
+      console.error(err);
+    } finally {
+      btn.disabled = false; btn.textContent = 'Enviar al almacén';
+    }
+  });
 
   document.getElementById('form-etq').addEventListener('submit', async function (e) {
     e.preventDefault();
