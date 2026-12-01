@@ -89,6 +89,13 @@
   .log .h { font-weight: 200; font-size: 13px; color: var(--dim); text-align: right; white-space: nowrap; }
   .log .h b { display: block; font-weight: 900; font-size: 15px; color: var(--fg); }
   .log li.nuevo { animation: entra .6s ease-out; }
+  .log .imp { font-weight: 200; font-size: 12px; letter-spacing: .04em; color: var(--dim); margin-top: 6px; }
+  .log .imp b { font-weight: 900; color: var(--fg); }
+  .log .imp.ok b { color: #5ad67d; } .log .imp.parcial b { color: #ffd166; } .log .imp.cero b { color: #ff6b6b; }
+  .log .imp a { color: var(--fg); text-decoration: underline; }
+  .log .imp details { display: inline; } .log .imp summary { display: inline; cursor: pointer; text-decoration: underline; }
+  .log .faltan { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 2px; }
+  .log .faltan span { font-family: ui-monospace, monospace; font-size: 11px; border: 1px solid var(--line); padding: 2px 6px; border-radius: 4px; }
   @keyframes entra { from { background: #1c1c1c; } to { background: transparent; } }
   @media (prefers-reduced-motion: reduce) { .log li.nuevo { animation: none; } }
   .origen { font-weight: 200; font-size: 11px; color: var(--dim); margin-top: 18px; letter-spacing: .04em; }
@@ -203,7 +210,7 @@
             <div><span class="flabel">Operadora</span><input class="input" id="f-op" name="operadora" placeholder="Tu nombre" style="width:100%" autocomplete="off"></div>
           </div>
           <button class="btn big" id="b-proc" type="submit">Procesar etiquetas</button>
-          <div class="salida" id="salida">El PDF se descarga y el lote se anota en el registro.</div>
+          <div class="salida" id="salida">El PDF se descarga, el lote se anota en el registro y se envía al almacén (Tableros del Scanner).</div>
         </form>
 
         <div class="cat"><span id="cat-txt">Catálogo: cargando…</span><a href="https://github.com/britanie-veen/devoluciones-full-ml/actions/workflows/catalogo.yml" target="_blank" rel="noopener">Sincronizar</a></div>
@@ -241,7 +248,7 @@
 <!-- 🆕 (22-sep): lector de código de barras para las etiquetas de Walmart (FedEx),
      que son imágenes sin texto. Solo lo usa el flujo de Walmart. -->
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
-<script src="./js/etiquetas.js?v=20261126-limite2d"></script>
+<script src="./js/etiquetas.js?v=20261201-guias"></script>
 
 <script>
   // ═══ Pestañas ═════════════════════════════════════════════
@@ -354,16 +361,32 @@
     pintarTablero();
   }
 
-  async function anotarLote(lote) {
-    const arr = leerLocal(); arr.unshift(lote); guardarLocal(arr);
+  // 🆕 (1-dic): además del registro, el lote viaja COMPLETO al motor del Scanner: PDF procesado (base64)
+  // y lista de guías en el orden del PDF. El motor lo guarda en Drive (Evidencias/Etiquetas/canal/mes) y
+  // el almacén lo imprime desde Tableros; lo que vaya imprimiendo se ve aquí como "impresas / faltan".
+  // Devuelve true si el motor lo recibió (si no, el PDF ya se descargó y solo se avisa).
+  async function anotarLote(lote, pdfB64) {
+    const ligero = Object.assign({}, lote); delete ligero.guias;
+    const arr = leerLocal(); arr.unshift(ligero); guardarLocal(arr);
+    let recibido = false;
     if (REGISTRO_URL) {
-      try { await fetch(REGISTRO_URL, { method: 'POST', redirect: 'follow', body: JSON.stringify({ action: 'registrarLote', ...lote }) }); }
-      catch (e) { /* queda en la copia local; se verá cuando vuelva la red */ }
+      try {
+        const r = await fetch(REGISTRO_URL, { method: 'POST', redirect: 'follow', body: JSON.stringify({ action: 'registrarLote', ...lote, pdf_b64: pdfB64 || '' }) });
+        const d = await r.json(); recibido = !!(d && d.ok);
+        if (d && d.pdf) lote.pdf = d.pdf;
+      } catch (e) { /* queda en la copia local; se verá cuando vuelva la red */ }
     }
     REGISTROS.unshift(lote);
     REGISTROS_ALL.unshift(lote);
     pintarRegistro(lote.id);
     pintarTablero();
+    return recibido;
+  }
+  function bytesABase64(bytes) {   // por trozos, para no reventar la pila con PDFs grandes
+    const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    let bin = ''; const CH = 0x8000;
+    for (let i = 0; i < u8.length; i += CH) bin += String.fromCharCode.apply(null, u8.subarray(i, i + CH));
+    return btoa(bin);
   }
 
   function mismoDia(a, b) { return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate(); }
@@ -396,9 +419,19 @@
       if (t !== diaActual) { if (diaActual) html += '</ul>'; html += `<div class="dia">${t}</div><ul class="log">`; diaActual = t; }
       const hh = f.getHours() % 12 || 12, mm = String(f.getMinutes()).padStart(2, '0'), ap = f.getHours() < 12 ? 'am' : 'pm';
       const sin = +x.sin_sku > 0 ? ` · <b>${x.sin_sku} sin SKU</b>` : '';
+      // 🆕 (1-dic): lo que el almacén ya imprimió desde Tableros del Scanner (solo lotes que viajaron con PDF)
+      let imp = '';
+      if (x.pdf) {
+        const tot = +x.etiquetas || 0, n = +x.impresas_n || 0, faltan = Math.max(0, tot - n);
+        const faltantes = Array.isArray(x.faltan) ? x.faltan : [];
+        const cls = n >= tot && tot > 0 ? 'ok' : n > 0 ? 'parcial' : 'cero';
+        imp = `<div class="imp ${cls}">Impresas <b>${n} / ${tot}</b>${faltan ? ` · faltan ${faltan}` : ' · completo'}` +
+          (faltantes.length ? ` <details><summary>ver cuáles</summary><div class="faltan">${faltantes.map(g => `<span>${g}</span>`).join('')}</div></details>` : '') +
+          ` · <a href="${x.pdf}" target="_blank" rel="noopener">PDF</a></div>`;
+      }
       const nombreCanal = x.canal === 'SHEIN' ? 'SHEIN' : x.canal === 'WALMART' ? 'Walmart' : 'TikTok';
       html += `<li class="${x.id === nuevoId ? 'nuevo' : ''}"><span class="canal ${x.canal === 'SHEIN' ? 'shein' : ''}">${nombreCanal}</span>
-        <div><div class="q">${x.etiquetas}<small>etiquetas</small></div><div class="r">${x.remision ? `Remisión <b>${x.remision}</b>` : 'Sin remisión'}${x.operadora ? ' · ' + x.operadora : ''}${sin}</div></div>
+        <div><div class="q">${x.etiquetas}<small>etiquetas</small></div><div class="r">${x.remision ? `Remisión <b>${x.remision}</b>` : 'Sin remisión'}${x.operadora ? ' · ' + x.operadora : ''}${sin}</div>${imp}</div>
         <div class="h"><b>${hh}:${mm}</b>${ap}</div></li>`;
     }
     cont.innerHTML = html + '</ul>';
@@ -504,8 +537,12 @@
       if (st.sin_sku.length) msg += ` · ⚠️ ${st.sin_sku.length} SIN-SKU: ${st.sin_sku.join(', ')}`;
       s.className = st.sin_sku.length ? 'salida err' : 'salida ok'; s.textContent = msg;
 
-      await anotarLote({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), fecha: new Date().toISOString(),
-        canal: st.canal, etiquetas: st.total, remision: remision.toUpperCase(), operadora, sin_sku: st.sin_sku.length, archivo: r.nombreArchivo });
+      s.textContent = msg + ' · enviando al almacén…';
+      const ok = await anotarLote({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), fecha: new Date().toISOString(),
+        canal: st.canal, etiquetas: st.total, remision: remision.toUpperCase(), operadora, sin_sku: st.sin_sku.length, archivo: r.nombreArchivo,
+        guias: st.guias || [] }, bytesABase64(r.pdfBytes));
+      s.textContent = msg + (ok ? ' · ✓ enviado al almacén (Tableros del Scanner)' : ' · ⚠️ no llegó al almacén: mándalo por Slack esta vez');
+      if (!ok) s.className = 'salida err';
     } catch (err) {
       s.className = 'salida err'; s.textContent = 'Error: ' + (err.message || err);
       console.error(err);

@@ -352,7 +352,9 @@
       const p = paginas[o];
       await renderPagina(ctx, p.idx, TK.clip, TK.sclH, p.items, `${o + 1}/${total}`, TK.bannerY, p.remision || null, p.lim);
     }
-    return { total, sin_sku: sinSku, canal: "TIKTOK" };
+    // 🆕 (1-dic): guías en el ORDEN del PDF final, para el registro compartido (impresas / faltan)
+    const guias = paginas.map(p => p.tid || ("pág " + (p.idx + 1)));
+    return { total, sin_sku: sinSku, canal: "TIKTOK", guias };
   }
 
   // ── SHEIN (etiquetas_shein.py) ─────────────────────────────────────────────
@@ -508,7 +510,8 @@
       if (p.tipoB) await renderPagina(ctx, p.idx, p.clipB, p.sclB, p.items, `${o + 1}/${total}`, p.bannerB, rem, p.lim);
       else         await renderPagina(ctx, p.idx, CLIP_A, SCL_A_H, p.items, `${o + 1}/${total}`, BANNER_A, rem, p.lim);
     }
-    return { total, sin_sku: sinSku, canal: "SHEIN" };
+    const guias = paginas.map(p => p.clave || ("pág " + (p.idx + 1)));   // 🆕 (1-dic) orden del PDF final
+    return { total, sin_sku: sinSku, canal: "SHEIN", guias };
   }
 
   // Orden "alfabético" igual que Python (comparación de strings por código de carácter)
@@ -728,7 +731,8 @@
       const p = paginas[o];
       await renderPaginaWalmart(ctx, p.idx, p.items, `${o + 1}/${total}`, p.remision || null, p.lim);
     }
-    return { total: total, sin_sku: sinSku, canal: "WALMART" };
+    const guias = paginas.map(function (p) { return p.trk || ("pág " + (p.idx + 1)); });   // 🆕 (1-dic) orden del PDF final
+    return { total: total, sin_sku: sinSku, canal: "WALMART", guias: guias };
   }
 
   // ── Detección de canal (app.py) ────────────────────────────────────────────
