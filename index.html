@@ -232,6 +232,27 @@
           <div class="salida" id="salida-ml">No se cambia nada del PDF: se cuenta cuántas etiquetas trae y se manda al almacén.</div>
         </form>
 
+        <!-- 🆕 (2-dic, notas de Karla): cortes de ANTES del sistema (ya impresos): entran a Tableros → Etiquetas como "Ya impreso",
+             solo para ver su avance de escaneo; el almacén no los reimprime y no hay aviso en Slack. -->
+        <form id="form-viejo" class="campos" style="margin-top:28px;padding-top:22px;border-top:1px solid var(--line)">
+          <div><span class="card-title" style="font-size:18px">Corte ya impreso · de antes del sistema</span>
+            <div class="desc" style="margin-top:6px">Para etiquetas que ya se imprimieron antes de que existiera este flujo: entra al tablero del almacén como «Ya impreso», solo para seguir cuántas se han escaneado. No se reimprime ni avisa en Slack.</div></div>
+          <div class="dos">
+            <div><span class="flabel">Canal</span>
+              <select class="input" id="f-vj-canal" style="width:100%" required>
+                <option value="">Elige…</option><option value="SHEIN">SHEIN</option><option value="TIKTOK">TikTok</option><option value="WALMART">Walmart</option><option value="ML">Mercado Libre</option><option value="AMAZON">Amazon</option>
+              </select></div>
+            <div><span class="flabel">Remisión</span><input class="input" id="f-vj-rem" placeholder="Ej: S13193" style="width:100%" autocomplete="off" required></div>
+          </div>
+          <div>
+            <span class="flabel">PDF de etiquetas (ya procesado)</span>
+            <div class="drop" id="d-vj"><input type="file" id="f-vj" accept=".pdf" required><div class="t">Selecciona o arrastra el PDF</div><div class="f" id="n-vj"></div></div>
+          </div>
+          <div><span class="flabel">Operadora</span><input class="input" id="f-vj-op" placeholder="Tu nombre" style="width:100%" autocomplete="off"></div>
+          <button class="btn big" id="b-vj" type="submit">Registrar como ya impreso</button>
+          <div class="salida" id="salida-vj">Se cuentan las etiquetas del PDF y el corte aparece en Tableros del Scanner → Etiquetas con el sello «Ya impreso».</div>
+        </form>
+
         <div class="cat"><span id="cat-txt">Catálogo: cargando…</span><a href="https://github.com/britanie-veen/devoluciones-full-ml/actions/workflows/catalogo.yml" target="_blank" rel="noopener">Sincronizar</a></div>
       </div>
 
@@ -391,7 +412,7 @@
   // Tableros y el motor avisa en Slack (#almacen-etiquetas). Aquí se ve después si ya lo imprimieron.
   // Devuelve { ok, aviso }: ok=false → el PDF ya se descargó y se avisa que lo manden por Slack esta vez.
   async function anotarLote(lote, pdfB64) {
-    const ligero = Object.assign({}, lote); delete ligero.remisiones; delete ligero.limite;
+    const ligero = Object.assign({}, lote); delete ligero.remisiones; delete ligero.limite; delete ligero.yaImpreso;
     const arr = leerLocal(); arr.unshift(ligero); guardarLocal(arr);
     let ok = false, aviso = '';
     if (REGISTRO_URL) {
@@ -399,7 +420,8 @@
       try {
         const r = await fetch(REGISTRO_URL, { method: 'POST', redirect: 'follow', body: JSON.stringify({
           action: 'subirCorte', id: lote.id, canal: lote.canal, etiquetas: lote.etiquetas, remisiones: lote.remisiones || [],
-          quien: lote.operadora || '', sin_sku: lote.sin_sku, limite: lote.limite || '', archivo: lote.archivo, pdfB64: pdfB64 || '' }) });
+          quien: lote.operadora || '', sin_sku: lote.sin_sku, limite: lote.limite || '', archivo: lote.archivo, pdfB64: pdfB64 || '',
+          yaImpreso: !!lote.yaImpreso }) });
         const d = await r.json(); ok = !!(d && d.ok); aviso = (d && d.aviso) || '';
         if (ok) CORTES[lote.id] = { impreso: '', impresoPor: '', reimpresiones: 0 };
       } catch (e) { /* el motor no contestó: se avisa abajo */ }
@@ -534,7 +556,7 @@
     d.addEventListener('dragleave', e => { if (d.contains(e.relatedTarget)) return; d.classList.remove('over'); });
     d.addEventListener('drop', e => { e.preventDefault(); d.classList.remove('over'); const x = e.dataTransfer.files[0]; if (x) { const dt = new DataTransfer(); dt.items.add(x); f.files = dt.files; n.textContent = x.name; } });
   }
-  zona('d-pdf', 'f-pdf', 'n-pdf'); zona('d-xl', 'f-xl', 'n-xl'); zona('d-ml', 'f-ml', 'n-ml');
+  zona('d-pdf', 'f-pdf', 'n-pdf'); zona('d-xl', 'f-xl', 'n-xl'); zona('d-ml', 'f-ml', 'n-ml'); zona('d-vj', 'f-vj', 'n-vj');
 
   const opInput = document.getElementById('f-op');
   try { opInput.value = localStorage.getItem('tablero-operadora') || ''; } catch (e) {}
@@ -543,6 +565,39 @@
   opMl.value = opInput.value;
   opMl.addEventListener('change', () => { opInput.value = opMl.value.trim(); opInput.dispatchEvent(new Event('change')); });
   opInput.addEventListener('change', () => { opMl.value = opInput.value; });
+
+  // 🆕 (2-dic): corte ya impreso (de antes del sistema) → subirCorte con yaImpreso:true (el motor lo guarda con Impreso = ahora, sin Slack).
+  const opVj = document.getElementById('f-vj-op'); opVj.value = opInput.value;
+  opVj.addEventListener('change', () => { opInput.value = opVj.value.trim(); opInput.dispatchEvent(new Event('change')); });
+  opInput.addEventListener('change', () => { opVj.value = opInput.value; });
+  document.getElementById('form-viejo').addEventListener('submit', async function (e) {
+    e.preventDefault();
+    const btn = document.getElementById('b-vj'), s = document.getElementById('salida-vj');
+    const pdf = document.getElementById('f-vj').files[0];
+    const canal = document.getElementById('f-vj-canal').value;
+    const remision = document.getElementById('f-vj-rem').value.trim().toUpperCase();
+    const operadora = opVj.value.trim();
+    if (!canal) { s.className = 'salida err'; s.textContent = 'Elige el canal.'; return; }
+    if (!remision) { s.className = 'salida err'; s.textContent = 'Escribe la remisión.'; return; }
+    if (!pdf) { s.className = 'salida err'; s.textContent = 'Sube el PDF de etiquetas.'; return; }
+    btn.disabled = true; btn.textContent = 'Registrando…'; s.className = 'salida'; s.textContent = 'Leyendo el PDF…';
+    try {
+      const bytes = new Uint8Array(await pdf.arrayBuffer());
+      const doc = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
+      const n = doc.getPageCount();
+      s.textContent = `${n} etiquetas · ${remision} · registrando como ya impreso…`;
+      const ok = await anotarLote({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), fecha: new Date().toISOString(),
+        canal, etiquetas: n, remision, operadora, sin_sku: 0, archivo: pdf.name, remisiones: [remision], limite: '', yaImpreso: true }, bytesABase64(bytes));
+      s.className = ok.ok ? 'salida ok' : 'salida err';
+      s.textContent = `✓ ${n} etiquetas · ${canal} · ${remision}` + (ok.ok ? ' · ✓ registrado como ya impreso (Tableros del Scanner → Etiquetas)' : ' · ⚠️ no llegó al almacén: inténtalo de nuevo');
+      if (ok.ok) { document.getElementById('f-vj').value = ''; document.getElementById('n-vj').textContent = ''; document.getElementById('f-vj-rem').value = ''; document.getElementById('f-vj-canal').value = ''; }
+    } catch (err) {
+      s.className = 'salida err'; s.textContent = 'Error: ' + (err.message || err);
+      console.error(err);
+    } finally {
+      btn.disabled = false; btn.textContent = 'Registrar como ya impreso';
+    }
+  });
 
   // 🆕 (1-dic): Mercado Libre — el PDF ya viene procesado; se cuenta cuántas páginas (etiquetas) trae y se manda al almacén tal cual.
   document.getElementById('form-ml').addEventListener('submit', async function (e) {
