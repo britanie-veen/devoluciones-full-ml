@@ -207,11 +207,13 @@
             <div class="drop" id="d-xl"><input type="file" id="f-xl" name="excel" accept=".xlsx,.xls" required><div class="t">Selecciona o arrastra el Excel</div><div class="f" id="n-xl"></div></div>
           </div>
           <div class="dos">
-            <div><span class="flabel">Remisión (opcional)</span><input class="input" id="f-rem" name="remision" placeholder="Ej: S10844" style="width:100%" autocomplete="off"></div>
+            <div><span class="flabel">Remisión</span><input class="input" id="f-rem" name="remision" placeholder="Ej: S10844" style="width:100%" autocomplete="off" required></div>
             <div><span class="flabel">Operadora</span><input class="input" id="f-op" name="operadora" placeholder="Tu nombre" style="width:100%" autocomplete="off"></div>
           </div>
           <button class="btn big" id="b-proc" type="submit">Procesar etiquetas</button>
-          <div class="salida" id="salida">El PDF se descarga, el lote se anota en el registro y se envía al almacén (Tableros del Scanner).</div>
+          <!-- 🆕 (2-dic, notas de Karla): el corte NO viaja solo al procesar; ellas revisan el PDF y lo mandan cuando esté bien -->
+          <button class="btn big" id="b-env" type="button" style="display:none;background:var(--ok)">Mandar a almacén</button>
+          <div class="salida" id="salida">Procesar solo descarga el PDF. Cuando esté bien, toca «Mandar a almacén» para anotarlo en el registro y enviarlo a Tableros del Scanner. La remisión es obligatoria.</div>
         </form>
 
         <!-- 🆕 (1-dic): Mercado Libre llega ya procesado; aquí solo se sube el PDF tal cual y se manda al almacén (Tableros del Scanner → Etiquetas) -->
@@ -577,6 +579,8 @@
     const remision = document.getElementById('f-rem').value.trim();
     const operadora = opInput.value.trim();
     if (!pdf || !xl) { s.className = 'salida err'; s.textContent = 'Debes subir el PDF de etiquetas y el Excel.'; return; }
+    if (!remision) { s.className = 'salida err'; s.textContent = 'Escribe la remisión: sin ella el almacén no sabe de qué pedido son las etiquetas.'; return; }
+    PENDIENTE = null; bEnv.style.display = 'none';   // si rehacen el machote, el corte anterior se descarta
     btn.disabled = true; btn.textContent = 'Procesando…'; s.className = 'salida'; s.textContent = 'Leyendo archivos…';
     try {
       const r = await EtiquetasMotor.procesar({
@@ -592,19 +596,40 @@
       const st = r.stats;
       let msg = `✓ ${st.total} etiquetas · ${st.canal} · ${r.nombreArchivo} descargado`;
       if (st.sin_sku.length) msg += ` · ⚠️ ${st.sin_sku.length} SIN-SKU: ${st.sin_sku.join(', ')}`;
-      s.className = st.sin_sku.length ? 'salida err' : 'salida ok'; s.textContent = msg;
+      s.className = st.sin_sku.length ? 'salida err' : 'salida ok';
+      s.textContent = msg + ' · revísalo y, cuando esté bien, toca «Mandar a almacén».';
 
-      s.textContent = msg + ' · enviando al almacén…';
-      const ok = await anotarLote({ id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), fecha: new Date().toISOString(),
+      // 🆕 (2-dic): el corte queda pendiente en memoria; solo viaja al almacén con el botón.
+      PENDIENTE = { msg, lote: { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), fecha: new Date().toISOString(),
         canal: st.canal, etiquetas: st.total, remision: remision.toUpperCase(), operadora, sin_sku: st.sin_sku.length, archivo: r.nombreArchivo,
-        remisiones: (st.remisiones && st.remisiones.length) ? st.remisiones : (remision ? [remision.toUpperCase()] : []), limite: st.limite || '' }, bytesABase64(r.pdfBytes));
-      s.textContent = msg + (ok.ok ? ' · ✓ enviado al almacén (Tableros del Scanner)' + (ok.aviso === 'enviado' ? ' · aviso en Slack' : '') : ' · ⚠️ no llegó al almacén: mándalo por Slack esta vez');
-      if (!ok.ok) s.className = 'salida err';
+        remisiones: (st.remisiones && st.remisiones.length) ? st.remisiones : [remision.toUpperCase()], limite: st.limite || '' },
+        pdfB64: bytesABase64(r.pdfBytes) };
+      bEnv.style.display = ''; bEnv.disabled = false; bEnv.textContent = 'Mandar a almacén · ' + st.total + ' etiquetas · ' + remision.toUpperCase();
     } catch (err) {
       s.className = 'salida err'; s.textContent = 'Error: ' + (err.message || err);
       console.error(err);
     } finally {
       btn.disabled = false; btn.textContent = 'Procesar etiquetas';
+    }
+  });
+
+  // 🆕 (2-dic): botón «Mandar a almacén». Hasta aquí nada se anotó ni se envió.
+  let PENDIENTE = null;
+  const bEnv = document.getElementById('b-env');
+  bEnv.addEventListener('click', async function () {
+    if (!PENDIENTE) return;
+    const s = document.getElementById('salida');
+    bEnv.disabled = true; bEnv.textContent = 'Enviando al almacén…';
+    const p = PENDIENTE;
+    try {
+      const ok = await anotarLote(p.lote, p.pdfB64);
+      s.className = ok.ok ? 'salida ok' : 'salida err';
+      s.textContent = p.msg + (ok.ok ? ' · ✓ enviado al almacén (Tableros del Scanner)' + (ok.aviso === 'enviado' ? ' · aviso en Slack' : '') : ' · ⚠️ no llegó al almacén: mándalo por Slack esta vez');
+      if (ok.ok) { PENDIENTE = null; bEnv.style.display = 'none'; }
+      else { bEnv.disabled = false; bEnv.textContent = 'Reintentar · Mandar a almacén'; }
+    } catch (err) {
+      s.className = 'salida err'; s.textContent = 'Error al enviar: ' + (err.message || err);
+      bEnv.disabled = false; bEnv.textContent = 'Reintentar · Mandar a almacén';
     }
   });
 </script>
