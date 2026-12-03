@@ -9,7 +9,7 @@
  *
  * API pública (window.EtiquetasMotor):
  *   cargarCatalogo(skusRaw)                → recibe {sku: display_name} de catalogo.json
- *   detectarCanal(pdfBytes, filename)      → "tiktok" | "shein" | "desconocido"
+ *   detectarCanal(pdfBytes, filename)      → "tiktok" | "shein" | "desconocido"   (Walmart y Liverpool se reconocen por su machote)
  *   procesar({pdfBytes, filename, excelBytes, remision, onProgreso})
  *        → {pdfBytes, stats:{total, sin_sku, canal}, nombreArchivo}
  */
@@ -211,7 +211,17 @@
   }
 
   function leerLibro(excelBytes) {
-    return XLSX.read(new Uint8Array(excelBytes), { type: "array" });
+    const u8 = new Uint8Array(excelBytes);
+    // 🆕 (3-dic) Liverpool manda su reporte de pedidos en CSV (no Excel). Un Excel empieza con "PK" (.xlsx) o D0 CF (.xls);
+    // lo demás se lee como texto, SIN convertir números ni fechas (la guía y el pedido se quedan tal cual vienen).
+    const esExcel = (u8[0] === 0x50 && u8[1] === 0x4b) || (u8[0] === 0xD0 && u8[1] === 0xCF);
+    if (!esExcel) {
+      let txt = new TextDecoder("utf-8").decode(u8);
+      if (txt.charCodeAt(0) === 0xFEFF) txt = txt.slice(1);
+      // Un ".xls" que por dentro es una página (HTML/XML) se sigue leyendo como siempre.
+      if (!/^\s*</.test(txt.slice(0, 200))) return XLSX.read(txt, { type: "string", raw: true });
+    }
+    return XLSX.read(u8, { type: "array" });
   }
   function hojaARegistros(wb, nombreHoja) {     // equivalente a pd.read_excel(sheet) con header fila 0
     const ws = wb.Sheets[nombreHoja];
@@ -740,6 +750,151 @@
     return Object.assign({ total: total, sin_sku: sinSku, canal: "WALMART" }, resumenCorte(paginas, remision));
   }
 
+  // ════════════════════════════════════════════════════════════════════════════
+  // 🆕 (3-dic-2026) LIVERPOOL — canal nuevo (primera venta 2-dic; pedido de Karla).
+  //  · Liverpool entrega un ZIP con una carpeta por pedido y DOS PDF adentro: la guía de Estafeta
+  //    (10×15 cm, con texto) y "Delivery-<pedido>.pdf" (hoja carta con el detalle del pedido).
+  //    Aquí solo se etiquetan las GUÍAS; las hojas "Delivery" se saltan (no son etiqueta).
+  //  · El machote es su "reporte de pedidos" en CSV: "No de guía de entrega", "Id del pedido",
+  //    "SKU de la oferta" (nuestro SKU), "Cantidad", "Fecha de creación", "Fecha límite de envío".
+  //  · Cada guía se casa con su pedido por el número de guía que viene escrito en la etiqueta
+  //    ("CONFIRMACION 1058717979-90E70I01ZH4I"); si no, por el número de pedido.
+  //  · Igual que Walmart: la etiqueta NO se recorta; se agrega la franja de abajo.
+  //  · Fecha límite: la regla de la casa (2 días hábiles desde la compra), sin pasarse de la de Liverpool.
+  function normAlnum(v) { return String(v == null ? "" : v).toUpperCase().replace(/[^A-Z0-9]/g, ""); }
+  function esMachoteLiverpool(excelBytes) {
+    try {
+      const wb = leerLibro(excelBytes);
+      for (const name of wb.SheetNames) {
+        const { cols } = hojaARegistros(wb, name);
+        if (findColAcento(cols, "no de guia de entrega") && findColAcento(cols, "sku de la oferta")) return true;
+      }
+    } catch (e) { /* no es Liverpool */ }
+    return false;
+  }
+  // lookup: clave → [[sku, qty], …]. La clave es la guía (solo letras y números); si el pedido aún no tiene guía, el pedido.
+  function leerMachoteLiverpool(excelBytes) {
+    const wb = leerLibro(excelBytes);
+    let hoja = wb.SheetNames[0];
+    for (const name of wb.SheetNames) { const c = hojaARegistros(wb, name).cols; if (findColAcento(c, "no de guia de entrega")) { hoja = name; break; } }
+    const { cols, rows } = hojaARegistros(wb, hoja);
+    const colGuia = findColAcento(cols, "no de guia de entrega");
+    const colPed  = findColAcento(cols, "id del pedido");
+    const colSku  = findColAcento(cols, "sku de la oferta");
+    const colQty  = cols.find(c => normAcento(c.trim()) === "cantidad") || findColAcento(cols, "cantidad");
+    const colCrea = findColAcento(cols, "fecha de creacion");
+    const colLim  = findColAcento(cols, "fecha limite de envio");
+    const colRem  = cols.find(c => normAcento(c.trim()) === "remision");   // solo si alguien agrega la columna; "Remision Dummy/Original" son de Liverpool
+    if (!colSku || (!colGuia && !colPed)) throw new Error(`Reporte de Liverpool: no encontré las columnas de guía/pedido y SKU. Disponibles: ${JSON.stringify(cols)}`);
+    const lookup = {}, remisiones = {}, limites = {}, pedidoDe = {}, guias = [], pedidos = {};
+    for (const row of rows) {
+      const guia = colGuia ? normAlnum(esNan(row[colGuia]) ? "" : row[colGuia]) : "";
+      const ped  = colPed ? normAlnum(esNan(row[colPed]) ? "" : row[colPed]) : "";
+      const clave = guia || ped;
+      if (!clave) continue;
+      if (guia && guias.indexOf(guia) < 0) guias.push(guia);
+      if (ped) { pedidoDe[clave] = ped; if (!pedidos[ped]) pedidos[ped] = clave; }
+      if (!(clave in limites)) {
+        const casa = colCrea ? fechaLimite(parseFecha(row[colCrea], "dmy")) : null;
+        const liv  = colLim ? parseFecha(row[colLim], "dmy") : null;
+        const lf = (casa && liv) ? (casa <= liv ? casa : liv) : (casa || liv);
+        if (lf) limites[clave] = lf;
+      }
+      if (colRem && !(clave in remisiones)) { const rv = esNan(row[colRem]) ? "" : String(row[colRem]).trim(); if (rv) remisiones[clave] = rv.toUpperCase(); }
+      const sku = esNan(row[colSku]) ? "SIN-SKU" : String(row[colSku]).trim();
+      const qty = colQty ? parseQty(row[colQty]) : 1;
+      if (!lookup[clave]) lookup[clave] = [];
+      const ex = lookup[clave].find(e => e[0] === sku);
+      if (ex) ex[1] += qty; else lookup[clave].push([sku, qty]);
+    }
+    guias.sort((a, b) => b.length - a.length);   // la guía más larga primero (por si una es parte de otra)
+    return { lookup, remisiones, limites, guias, pedidos, pedidoDe };
+  }
+  function esHojaDeliveryLiverpool(T) {         // T = texto de la página, solo letras y números, en mayúsculas
+    return T.includes("NUMERODEPEDIDOLOGISTICO") || T.includes("ESTEDOCUMENTONOESUNCOMPROBANTEDECOMPRA") || T.includes("REFERENCIADELATIENDA");
+  }
+  // La guía de Estafeta que entrega Liverpool viene PROTEGIDA (cifrada): pdf-lib no la puede copiar ni incrustar
+  // (sale basura), y por lo mismo tampoco sirve combinar el ZIP en un solo PDF. Por eso Liverpool va por su propio
+  // camino: cada PDF del ZIP se abre con pdf.js (que sí la lee), se saca el texto para casarla con su pedido y la
+  // guía se convierte a IMAGEN (4x, nítida para el código de barras), igual que las de Walmart, que ya son imagen.
+  async function pdfsDeEntradaLiverpool(pdfBytes, esZip, filename) {
+    if (!esZip) return [{ nombre: filename || "guia.pdf", bytes: new Uint8Array(pdfBytes) }];
+    const zip = await JSZip.loadAsync(pdfBytes);
+    const nombres = Object.keys(zip.files).filter(n => n.toLowerCase().endsWith(".pdf") && !zip.files[n].dir).sort();
+    if (!nombres.length) throw new Error("El ZIP no contiene ningún PDF.");
+    const out = [];
+    for (const nm of nombres) out.push({ nombre: nm, bytes: await zip.files[nm].async("uint8array") });
+    return out;
+  }
+  async function renderPaginaImagen(ctx, png, w, h, items, counter, remision, lim) {   // misma franja que Walmart
+    const { outDoc, font } = ctx;
+    const lineas = items.map(function (it) {
+      const sku = it[0];
+      const desc = sku === "SIN-SKU" ? "Sin descripción" : descCompleta(sku);
+      return `${sku}  //  ${desc}  //  ${it[1]} pz`;
+    });
+    const contLinea = remision ? `${counter}   ·   ${remision}` : counter;
+    const todas = lineas.concat([contLinea]);
+    const usable = w - 16;
+    let size = 9;
+    while (size > 6 && todas.some(function (t) { return font.widthOfTextAtSize(textoSeguro(font, t), size) > usable; })) size -= 0.5;
+    const gap = 4, EXTRA = lim ? 40 : 0;
+    const STRIP = 12 + todas.length * (size + gap) + EXTRA;
+    const page = outDoc.addPage([w, h + STRIP]);
+    const img = await outDoc.embedPng(png);
+    page.drawImage(img, { x: 0, y: STRIP, width: w, height: h });
+    page.drawLine({ start: { x: 0, y: STRIP }, end: { x: w, y: STRIP }, thickness: 1, color: PDFLib.rgb(0, 0, 0) });
+    let y = STRIP - 6 - size;
+    for (const t of todas) {
+      const s = textoSeguro(font, t);
+      const tw = font.widthOfTextAtSize(s, size);
+      page.drawText(s, { x: (w - tw) / 2, y: y, size: size, font: font, color: PDFLib.rgb(0, 0, 0) });
+      y -= (size + gap);
+    }
+    if (lim) dibujarLimite(ctx, page, w, 10, lim, 20);
+  }
+  async function procesarLiverpool(ctx, pdfBytes, esZip, filename, excelBytes, remision) {
+    const { lookup, remisiones, limites, guias, pedidos, pedidoDe } = leerMachoteLiverpool(excelBytes);
+    const listaPed = Object.keys(pedidos).sort((a, b) => b.length - a.length);
+    const entrada = await pdfsDeEntradaLiverpool(pdfBytes, esZip, filename);
+    const paginas = []; let hojas = 0; const ilegibles = [];
+    for (let f = 0; f < entrada.length; f++) {
+      ctx.progreso(`Leyendo guía ${f + 1}/${entrada.length}…`);
+      let doc;
+      try { doc = await abrirPdfjs(entrada[f].bytes); } catch (e) { ilegibles.push(entrada[f].nombre); continue; }
+      try {
+        for (let i = 0; i < doc.numPages; i++) {
+          const T = normAlnum(await textoPagina(doc, i));
+          if (esHojaDeliveryLiverpool(T)) { hojas++; continue; }      // hoja "Delivery": no es etiqueta
+          let clave = guias.find(g => T.includes(g)) || "";
+          if (!clave) { const ped = listaPed.find(p => p.length >= 6 && T.includes(p)); if (ped) clave = pedidos[ped]; }
+          if (!clave) {                                                // último recurso: el nombre del archivo trae la guía o el pedido
+            const N = normAlnum(entrada[f].nombre);
+            clave = guias.find(g => N.includes(g)) || ""; if (!clave) { const ped = listaPed.find(p => p.length >= 6 && N.includes(p)); if (ped) clave = pedidos[ped]; }
+          }
+          const page = await doc.getPage(i + 1), vp = page.getViewport({ scale: 1 });
+          const canvas = await paginaACanvas(doc, i, 4);
+          const items = (clave && lookup[clave]) ? lookup[clave] : [["SIN-SKU", 1]];
+          const rem = (clave && remisiones[clave]) || (remision || "").trim().toUpperCase();
+          paginas.push({ png: canvas.toDataURL("image/png"), w: vp.width, h: vp.height, items: items, skuSort: items[0][0], trk: clave,
+                         remision: rem, limite: (clave && limites[clave]) || null, origen: entrada[f].nombre });
+        }
+      } finally { await doc.destroy(); }
+    }
+    if (!paginas.length) throw new Error("Liverpool: el archivo no trae ninguna guía (solo hojas de pedido). Sube el ZIP completo que descarga Liverpool.");
+    ordenarPaginas(paginas);
+    const total = paginas.length;
+    const sinSku = paginas.filter(function (p) { return p.items[0][0] === "SIN-SKU"; }).map(function (p) { return p.trk || p.origen; });
+    for (let o = 0; o < total; o++) {
+      ctx.progreso(`Generando ${o + 1}/${total}…`);
+      const p = paginas[o];
+      await renderPaginaImagen(ctx, p.png, p.w, p.h, p.items, `${o + 1}/${total}`, p.remision || null, p.lim);
+    }
+    // guias: para que el Scanner sepa qué guías trae el corte · hojas_delivery: cuántas hojas de pedido se saltaron
+    return Object.assign({ total: total, sin_sku: sinSku, canal: "LIVERPOOL", hojas_delivery: hojas, ilegibles: ilegibles,
+                           guias: paginas.map(function (p) { return { guia: p.trk || "", pedido: pedidoDe[p.trk] || "", items: p.items }; }) }, resumenCorte(paginas, remision));
+  }
+
   // ── Detección de canal (app.py) ────────────────────────────────────────────
   async function detectarCanal(pdfBytes, filename = "") {
     try {
@@ -779,6 +934,16 @@
 
     const u8 = new Uint8Array(pdfBytes);
     const esZip = filename.toLowerCase().endsWith(".zip") || (u8[0] === 0x50 && u8[1] === 0x4b && u8[2] === 0x03 && u8[3] === 0x04);
+    // 🆕 (3-dic) Liverpool se reconoce por su reporte de pedidos (CSV) y va por su propio camino (sus guías vienen protegidas).
+    if (esMachoteLiverpool(excelBytes)) {
+      const outL = await PDFLib.PDFDocument.create();
+      const ctxL = { outDoc: outL, font: await outL.embedFont(PDFLib.StandardFonts.Helvetica), fontBold: await outL.embedFont(PDFLib.StandardFonts.HelveticaBold), progreso };
+      const statsL = await procesarLiverpool(ctxL, pdfBytes, esZip, filename, excelBytes, remision);
+      progreso("Guardando PDF…");
+      const hoyL = new Date();
+      return { pdfBytes: await outL.save(), stats: statsL,
+               nombreArchivo: `LIVERPOOL_${hoyL.getFullYear()}-${String(hoyL.getMonth() + 1).padStart(2, "0")}-${String(hoyL.getDate()).padStart(2, "0")}.pdf` };
+    }
     let bytes = pdfBytes;
     if (esZip) {
       progreso("Combinando PDFs del ZIP…");
@@ -791,7 +956,7 @@
     // detectarCanal no la reconoce por texto. Si el machote es de Walmart
     // (columna "…rastreo…"), entonces es Walmart.
     if (canal === "desconocido" && esMachoteWalmart(excelBytes)) canal = "walmart";
-    if (canal === "desconocido") throw new Error("No se pudo detectar el canal. Verifica que el PDF/machote sea de SHEIN, TikTok o Walmart.");
+    if (canal === "desconocido") throw new Error("No se pudo detectar el canal. Verifica que el PDF/machote sea de SHEIN, TikTok, Walmart o Liverpool.");
 
     const pdfjs = await abrirPdfjs(bytes);
     const srcDoc = await PDFLib.PDFDocument.load(bytes, { ignoreEncryption: true });
@@ -816,5 +981,5 @@
   }
 
   root.EtiquetasMotor = { cargarCatalogo, getDesc, limpiarDesc, limpiarSkuShein, detectarCanal, procesar,
-                          _interno: { leerMachoteTiktok, leerMachoteShein, leerLimitesShein, leerMachoteWalmart, parseFecha, sumarHabiles, fechaLimite, textoLimite, textoPagina, maxDibujoY, abrirPdfjs } };
+                          _interno: { leerMachoteTiktok, leerMachoteShein, leerLimitesShein, leerMachoteWalmart, leerMachoteLiverpool, esMachoteLiverpool, parseFecha, sumarHabiles, fechaLimite, textoLimite, textoPagina, maxDibujoY, abrirPdfjs } };
 })(typeof window !== "undefined" ? window : globalThis);
