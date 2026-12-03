@@ -289,7 +289,7 @@
 <!-- 🆕 (22-sep): lector de código de barras para las etiquetas de Walmart (FedEx),
      que son imágenes sin texto. Solo lo usa el flujo de Walmart. -->
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
-<script src="./js/etiquetas.js?v=20261203-liverpool"></script>
+<script src="./js/etiquetas.js?v=20261203-aviso-sku"></script>
 
 <script>
   // ═══ Pestañas ═════════════════════════════════════════════
@@ -652,9 +652,11 @@
       const st = r.stats;
       let msg = `✓ ${st.total} etiquetas · ${st.canal} · ${r.nombreArchivo} descargado`;
       if (st.sin_sku.length) msg += ` · ⚠️ ${st.sin_sku.length} SIN-SKU: ${st.sin_sku.join(', ')}`;
+      const fc = st.fuera_catalogo || [];   // 🆕 (3-dic) SKU del machote que no es nuestro (no está en el catálogo)
+      if (fc.length) msg += ` · ⚠️ ${fc.length} SKU que NO está en el catálogo (revisa el machote antes de mandar): ` + fc.slice(0, 8).map(x => `${x.sku}${x.guia ? ' (guía ' + x.guia + ')' : ''}`).join(', ') + (fc.length > 8 ? '…' : '');
       if (st.hojas_delivery) msg += ` · ${st.hojas_delivery} hoja(s) de pedido «Delivery» no se incluyen (no son etiqueta)`;   // 🆕 (3-dic) Liverpool
       if (st.ilegibles && st.ilegibles.length) msg += ` · ⚠️ no se pudo leer: ${st.ilegibles.join(', ')}`;
-      s.className = st.sin_sku.length ? 'salida err' : 'salida ok';
+      s.className = (st.sin_sku.length || fc.length) ? 'salida err' : 'salida ok';
       s.textContent = msg + ' · revísalo y, cuando esté bien, toca «Mandar a almacén».';
 
       // 🆕 (2-dic): el corte queda pendiente en memoria; solo viaja al almacén con el botón.
