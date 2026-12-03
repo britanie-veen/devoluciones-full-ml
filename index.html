@@ -159,10 +159,10 @@
 <header>
   <div class="head-row">
     <div class="brand">CERO<span>//</span>CERO <span>· Tablero eCommerce</span></div>
-    <div class="meta" id="ultima">Etiquetas SHEIN, TikTok &amp; Walmart</div>
+    <div class="meta" id="ultima">Etiquetas SHEIN, TikTok, Walmart &amp; Liverpool</div>
   </div>
   <nav role="tablist" aria-label="Secciones">
-    <button class="tab" role="tab" id="tab-etq" aria-selected="true" aria-controls="sec-etq">Etiquetas SHEIN, TikTok &amp; Walmart <span class="pill" id="pill-etq">0</span></button>
+    <button class="tab" role="tab" id="tab-etq" aria-selected="true" aria-controls="sec-etq">Etiquetas SHEIN, TikTok, Walmart &amp; Liverpool <span class="pill" id="pill-etq">0</span></button>
     <button class="tab" role="tab" id="tab-tsem" aria-selected="false" aria-controls="sec-etq-tablero">Tablero de etiquetas</button>
   </nav>
 </header>
@@ -186,6 +186,7 @@
           <button class="chip" aria-pressed="false" data-f="TIKTOK">TikTok</button>
           <button class="chip" aria-pressed="false" data-f="SHEIN">SHEIN</button>
           <button class="chip" aria-pressed="false" data-f="WALMART">Walmart</button>
+          <button class="chip" aria-pressed="false" data-f="LIVERPOOL">Liverpool</button>
           <button class="chip" aria-pressed="false" data-f="ML">Mercado Libre</button>
         </div>
         <div id="registro-lista"><div class="vacio">Todavía no hay lotes procesados.</div></div>
@@ -194,7 +195,7 @@
 
       <div class="card">
         <div class="card-head"><span class="card-title">Procesar etiquetas</span></div>
-        <div class="desc">Sube el PDF de guías y el machote. El canal se detecta solo. Los archivos no salen de tu computadora: se procesan aquí mismo y se descarga el PDF listo para imprimir.</div>
+        <div class="desc">Sube el PDF de guías y el machote. El canal se detecta solo. <b>Liverpool:</b> sube el ZIP de etiquetas tal como lo descarga y su «reporte de pedidos» (CSV). Los archivos no salen de tu computadora: se procesan aquí mismo y se descarga el PDF listo para imprimir.</div>
         <div class="estado" id="estado-motor"><span class="dot"></span><div>Cargando motor…<small>Un momento.</small></div></div>
 
         <form id="form-etq" class="campos">
@@ -203,8 +204,8 @@
             <div class="drop" id="d-pdf"><input type="file" id="f-pdf" name="pdf" accept=".pdf,.zip" required><div class="t">Selecciona o arrastra el PDF</div><div class="f" id="n-pdf"></div></div>
           </div>
           <div>
-            <span class="flabel">Excel / machote</span>
-            <div class="drop" id="d-xl"><input type="file" id="f-xl" name="excel" accept=".xlsx,.xls" required><div class="t">Selecciona o arrastra el Excel</div><div class="f" id="n-xl"></div></div>
+            <span class="flabel">Excel / machote (Liverpool: reporte de pedidos CSV)</span>
+            <div class="drop" id="d-xl"><input type="file" id="f-xl" name="excel" accept=".xlsx,.xls,.csv" required><div class="t">Selecciona o arrastra el Excel</div><div class="f" id="n-xl"></div></div>
           </div>
           <div class="dos">
             <div><span class="flabel">Remisión</span><input class="input" id="f-rem" name="remision" placeholder="Ej: S10844" style="width:100%" autocomplete="off" required></div>
@@ -273,7 +274,7 @@
           <div class="kpi"><div class="n" id="tsem-mes">0</div><div class="l" id="tsem-mes-l">mes</div></div>
         </div>
       </div>
-      <div class="desc">Cuántas etiquetas se generaron por día y por corte, en los 4 canales (Mercado Libre solo cuenta los PDF que se mandan al almacén). Cada corte = una vez que se procesó un lote ese día.</div>
+      <div class="desc">Cuántas etiquetas se generaron por día y por corte, en los 5 canales (Mercado Libre solo cuenta los PDF que se mandan al almacén). Cada corte = una vez que se procesó un lote ese día.</div>
       <div id="tsem-dias"></div>
     </div>
   </section>
@@ -288,7 +289,7 @@
 <!-- 🆕 (22-sep): lector de código de barras para las etiquetas de Walmart (FedEx),
      que son imágenes sin texto. Solo lo usa el flujo de Walmart. -->
 <script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
-<script src="./js/etiquetas.js?v=20261201-cortes"></script>
+<script src="./js/etiquetas.js?v=20261203-liverpool"></script>
 
 <script>
   // ═══ Pestañas ═════════════════════════════════════════════
@@ -487,8 +488,8 @@
   }
 
   // ── Tablero semanal de etiquetas (por día · corte · canal)
-  const CANALES_T = ['SHEIN', 'TIKTOK', 'WALMART', 'ML'];   // (1-dic) + Mercado Libre (PDF ya procesado)
-  function nomCanal(c) { return c === 'SHEIN' ? 'SHEIN' : c === 'WALMART' ? 'Walmart' : c === 'ML' ? 'Mercado Libre' : 'TikTok'; }
+  const CANALES_T = ['SHEIN', 'TIKTOK', 'WALMART', 'ML', 'LIVERPOOL'];   // (3-dic) + Liverpool   // (1-dic) + Mercado Libre (PDF ya procesado)
+  function nomCanal(c) { return c === 'SHEIN' ? 'SHEIN' : c === 'WALMART' ? 'Walmart' : c === 'ML' ? 'Mercado Libre' : c === 'LIVERPOOL' ? 'Liverpool' : 'TikTok'; }
   function lunesDe(offset) {
     const hoy = new Date(), lun = new Date(hoy);
     lun.setDate(hoy.getDate() - ((hoy.getDay() + 6) % 7) + offset * 7);
@@ -651,6 +652,8 @@
       const st = r.stats;
       let msg = `✓ ${st.total} etiquetas · ${st.canal} · ${r.nombreArchivo} descargado`;
       if (st.sin_sku.length) msg += ` · ⚠️ ${st.sin_sku.length} SIN-SKU: ${st.sin_sku.join(', ')}`;
+      if (st.hojas_delivery) msg += ` · ${st.hojas_delivery} hoja(s) de pedido «Delivery» no se incluyen (no son etiqueta)`;   // 🆕 (3-dic) Liverpool
+      if (st.ilegibles && st.ilegibles.length) msg += ` · ⚠️ no se pudo leer: ${st.ilegibles.join(', ')}`;
       s.className = st.sin_sku.length ? 'salida err' : 'salida ok';
       s.textContent = msg + ' · revísalo y, cuando esté bien, toca «Mandar a almacén».';
 
