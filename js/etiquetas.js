@@ -176,7 +176,19 @@
       const rm = String(p.remision || fija || "").trim().toUpperCase(); if (rm) set[rm] = 1;
       if (p.limite) { const k = claveFecha(p.limite); if (!lim || k < lim) lim = k; }
     });
-    return { remisiones: Object.keys(set).sort(), limite: lim };
+    // 🆕 (3-dic): SKUs del machote que NO existen en el catálogo (ej. el código interno de SHEIN "I1mt1y25pu4h3h" en vez de
+    // nuestro SKU, remisión S13223): la etiqueta salía con un "segundo producto" sin nombre. Solo AVISA, no detiene nada.
+    const fuera = [], visto = {};
+    if (Object.keys(_raw).length) paginas.forEach(function (p) {
+      (p.items || []).forEach(function (it) {
+        const sku = String(it[0] || "");
+        if (!sku || sku === "SIN-SKU" || _raw[sku]) return;
+        const guia = String(p.tid || p.trk || p.clave || "");
+        if (visto[sku + "|" + guia]) return; visto[sku + "|" + guia] = 1;
+        fuera.push({ sku: sku, guia: guia });
+      });
+    });
+    return { remisiones: Object.keys(set).sort(), limite: lim, fuera_catalogo: fuera };
   }
   function numerarPorDia(paginas) {
     const tot = {};
