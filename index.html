@@ -413,8 +413,10 @@
   // Tableros y el motor avisa en Slack (#almacen-etiquetas). Aquí se ve después si ya lo imprimieron.
   // Devuelve { ok, aviso }: ok=false → el PDF ya se descargó y se avisa que lo manden por Slack esta vez.
   async function anotarLote(lote, pdfB64) {
-    const ligero = Object.assign({}, lote); delete ligero.remisiones; delete ligero.limite; delete ligero.yaImpreso;
-    const arr = leerLocal(); arr.unshift(ligero); guardarLocal(arr);
+    const ligero = Object.assign({}, lote); delete ligero.remisiones; delete ligero.limite; delete ligero.yaImpreso; delete ligero.guias;
+    // 🆕 (8-dic): «Reintentar» manda el MISMO corte otra vez; si ya está en la lista no se vuelve a anotar (salía duplicado, caso S13340).
+    const yaAnotado = REGISTROS.some(x => x.id === ligero.id);
+    if (!yaAnotado) { const arr = leerLocal(); arr.unshift(ligero); guardarLocal(arr); }
     let ok = false, aviso = '';
     if (REGISTRO_URL) {
       try { await fetch(REGISTRO_URL, { method: 'POST', redirect: 'follow', body: JSON.stringify({ action: 'registrarLote', ...ligero }) }); } catch (e) { /* queda en la copia local */ }
@@ -422,13 +424,13 @@
         const r = await fetch(REGISTRO_URL, { method: 'POST', redirect: 'follow', body: JSON.stringify({
           action: 'subirCorte', id: lote.id, canal: lote.canal, etiquetas: lote.etiquetas, remisiones: lote.remisiones || [],
           quien: lote.operadora || '', sin_sku: lote.sin_sku, limite: lote.limite || '', archivo: lote.archivo, pdfB64: pdfB64 || '',
-          yaImpreso: !!lote.yaImpreso }) });
+          yaImpreso: !!lote.yaImpreso,
+          guias: lote.guias || [] }) });   // 🆕 (8-dic) Liverpool: el motor anota estas guías en Ventas → LIVERPOOL
         const d = await r.json(); ok = !!(d && d.ok); aviso = (d && d.aviso) || '';
         if (ok) CORTES[lote.id] = { impreso: '', impresoPor: '', reimpresiones: 0 };
       } catch (e) { /* el motor no contestó: se avisa abajo */ }
     }
-    REGISTROS.unshift(ligero);
-    REGISTROS_ALL.unshift(ligero);
+    if (!yaAnotado) { REGISTROS.unshift(ligero); REGISTROS_ALL.unshift(ligero); }
     pintarRegistro(lote.id);
     pintarTablero();
     return { ok, aviso };
@@ -662,7 +664,8 @@
       // 🆕 (2-dic): el corte queda pendiente en memoria; solo viaja al almacén con el botón.
       PENDIENTE = { msg, lote: { id: Date.now() + '-' + Math.random().toString(36).slice(2, 7), fecha: new Date().toISOString(),
         canal: st.canal, etiquetas: st.total, remision: remision.toUpperCase(), operadora, sin_sku: st.sin_sku.length, archivo: r.nombreArchivo,
-        remisiones: (st.remisiones && st.remisiones.length) ? st.remisiones : [remision.toUpperCase()], limite: st.limite || '' },
+        remisiones: (st.remisiones && st.remisiones.length) ? st.remisiones : [remision.toUpperCase()], limite: st.limite || '',
+        guias: (st.canal === 'LIVERPOOL' && Array.isArray(st.guias)) ? st.guias : [] },   // 🆕 (8-dic) solo Liverpool
         pdfB64: bytesABase64(r.pdfBytes) };
       bEnv.style.display = ''; bEnv.disabled = false; bEnv.textContent = 'Mandar a almacén · ' + st.total + ' etiquetas · ' + remision.toUpperCase();
     } catch (err) {
