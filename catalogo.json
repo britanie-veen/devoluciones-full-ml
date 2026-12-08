@@ -1,6 +1,6 @@
 {
- "generado": "2026-11-19T19:29:11",
- "total": 548,
+ "generado": "2026-12-07T18:07:46",
+ "total": 553,
  "skus": {
   "CER-ALFBAR66-45CM": "[CER-ALFBAR66-45CM] Tapete Alfombrilla (Blanco - Rojo)",
   "CER-ALFRJB66-45CM": "[CER-ALFRJB66-45CM] Tapete Alfombrilla (Rojo - Blanco)",
@@ -169,6 +169,7 @@
   "MUK-COSNEG-20KG": "[MUK-COSNEG-20KG] Costal Arenero (20Kg)",
   "MUK-COSNEG-30KG": "[MUK-COSNEG-30KG] Costal Arenero (30Kg)",
   "MUK-COSNEG-5KG": "[MUK-COSNEG-5KG] Costal Arenero (5Kg)",
+  "MUK-COSNEG-5KGKIT2": "[MUK-COSNEG-5KGKIT2] Kit 2 pls Costal Arenero de 5kg",
   "MUK-CUERDA-NEG": "[MUK-CUERDA-NEG] Cuerda Para Saltar",
   "MUK-DISPAR-10KG": "[MUK-DISPAR-10KG] Par de Discos de Pesas 10kg",
   "MUK-DISPAR-10KG-1PZ": "[MUK-DISPAR-10KG-1PZ] Par de Discos de Pesas (10Kg)",
@@ -501,7 +502,11 @@
   "VIN-TEXAZE140-1M": "[VIN-TEXAZE140-1M] Piso Tachon 1.60M (Azul Eléctrico, 1M)",
   "VIN-TEXAZE160-3M": "[VIN-TEXAZE160-3M] Piso Tachon 1.60m (Azul Eléctrico, 3M)",
   "VIN-TEXAZE70-2M": "[VIN-TEXAZE70-2M] Piso Tachon 70CM (Azul Eléctrico, 2M)",
+  "VIN-TEXAZM140-10M": "[VIN-TEXAZM140-10M] Piso Tachon 1.60M (Azul Marino, 10M)",
   "VIN-TEXAZM140-1M": "[VIN-TEXAZM140-1M] Piso Tachon 1.60M (Azul Marino, 1M)",
+  "VIN-TEXAZM140-2M": "[VIN-TEXAZM140-2M] Piso Tachon 1.60M (Azul Marino, 2M)",
+  "VIN-TEXAZM140-3M": "[VIN-TEXAZM140-3M] Piso Tachon 1.60M (Azul Marino, 3M)",
+  "VIN-TEXAZM140-5M": "[VIN-TEXAZM140-5M] Piso Tachon 1.60M (Azul Marino, 5M)",
   "VIN-TEXAZM160-10M": "[VIN-TEXAZM160-10M] Piso Tachon 1.60m (Azul Marino, 10M)",
   "VIN-TEXAZM160-1M": "[VIN-TEXAZM160-1M] Piso Tachon 1.60m (Azul Marino, 1M)",
   "VIN-TEXAZM160-2M": "[VIN-TEXAZM160-2M] Piso Tachon 1.60m (Azul Marino, 2M)",
