@@ -1,6 +1,6 @@
 {
- "generado": "2026-12-10T21:58:28",
- "total": 555,
+ "generado": "2026-12-23T13:23:02",
+ "total": 559,
  "skus": {
   "CER-ALFBAR66-45CM": "[CER-ALFBAR66-45CM] Tapete Alfombrilla (Blanco - Rojo)",
   "CER-ALFRJB66-45CM": "[CER-ALFRJB66-45CM] Tapete Alfombrilla (Rojo - Blanco)",
@@ -352,8 +352,12 @@
   "VIN-DANGRI140-1M": "[VIN-DANGRI140-1M] Piso Espiga 1.40M (Gris, 1M)",
   "VIN-DANGRI140-5M": "[VIN-DANGRI140-5M] Piso Espiga 1.40M (Gris, 5M)",
   "VIN-DANNEG140-1M": "[VIN-DANNEG140-1M] Piso Espiga 1.40M (Negro, 1M)",
+  "VIN-ESPAZM140-10M": "[VIN-ESPAZM140-10M] Piso Espiga 1.40M (Azul Marino, 10M)",
+  "VIN-ESPAZM140-15M": "[VIN-ESPAZM140-15M] Piso Espiga 1.40M (Azul Marino, 15M)",
   "VIN-ESPAZM140-1M": "[VIN-ESPAZM140-1M] Piso Espiga 1.40M (Azul Marino, 1M)",
   "VIN-ESPAZM140-2M": "[VIN-ESPAZM140-2M] Piso Espiga 1.40M (Azul Marino, 2M)",
+  "VIN-ESPAZM140-3M": "[VIN-ESPAZM140-3M] Piso Espiga 1.40M (Azul Marino, 3M)",
+  "VIN-ESPAZM140-4M": "[VIN-ESPAZM140-4M] Piso Espiga 1.40M (Azul Marino, 4M)",
   "VIN-ESPAZM140-5M": "[VIN-ESPAZM140-5M] Piso Espiga 1.40M (Azul Marino, 5M)",
   "VIN-ESPAZM160-3M": "[VIN-ESPAZM160-3M] Piso Espiga  (Azul Marino, 3M)",
   "VIN-ESPAZM160-5M": "[VIN-ESPAZM160-5M] Piso Espiga  (Azul Marino, 5M)",
