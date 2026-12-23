@@ -916,7 +916,7 @@
       await doc.destroy();
       const t = texto.toUpperCase();
       if (t.includes("TIKTOK") || t.includes("SITIOWEB")) return "tiktok";
-      if (t.includes("SHEIN") || t.includes("IMILE.COM") || t.includes("IMILE")) return "shein";
+      if (t.includes("SHEIN") || t.includes("IMILE") || t.includes("IMI-M04") || t.includes("PUDO-IMI")) return "shein";   // 23-dic: en IMI-M04 los logos son imagen
     } catch (e) { /* cae al nombre de archivo */ }
     const fn = filename.toUpperCase();
     if (fn.includes("TIKTOK") || fn.includes("TIKT")) return "tiktok";
