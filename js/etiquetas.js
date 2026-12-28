@@ -829,14 +829,68 @@
   // (sale basura), y por lo mismo tampoco sirve combinar el ZIP en un solo PDF. Por eso Liverpool va por su propio
   // camino: cada PDF del ZIP se abre con pdf.js (que sí la lee), se saca el texto para casarla con su pedido y la
   // guía se convierte a IMAGEN (4x, nítida para el código de barras), igual que las de Walmart, que ya son imagen.
+  // 🆕 (28-dic-2026) Pedidos «Click & Collect»: la guía (UPS) llega como IMAGEN (.gif) y no como PDF, y además viene una
+  // tarjeta "Click and Collect - <pedido>.pdf". Antes la imagen se ignoraba (solo se abrían los PDF) y la tarjeta salía
+  // como si fuera la guía. Ahora la imagen se toma como guía y la tarjeta se imprime pegada a ella, sin contarla como guía.
+  function tipoImagen(u8) {
+    if (u8 && u8.length > 3) {
+      if (u8[0] === 0x47 && u8[1] === 0x49 && u8[2] === 0x46) return "image/gif";
+      if (u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4E && u8[3] === 0x47) return "image/png";
+      if (u8[0] === 0xFF && u8[1] === 0xD8) return "image/jpeg";
+    }
+    return "";
+  }
   async function pdfsDeEntradaLiverpool(pdfBytes, esZip, filename) {
-    if (!esZip) return [{ nombre: filename || "guia.pdf", bytes: new Uint8Array(pdfBytes) }];
+    if (!esZip) { const u8 = new Uint8Array(pdfBytes); return [{ nombre: filename || "guia.pdf", bytes: u8, mime: tipoImagen(u8) }]; }
     const zip = await JSZip.loadAsync(pdfBytes);
-    const nombres = Object.keys(zip.files).filter(n => n.toLowerCase().endsWith(".pdf") && !zip.files[n].dir).sort();
-    if (!nombres.length) throw new Error("El ZIP no contiene ningún PDF.");
+    const nombres = Object.keys(zip.files).filter(function (n) {
+      if (zip.files[n].dir || /(^|\/)__MACOSX\//.test(n) || /(^|\/)\._/.test(n)) return false;   // basura que agrega la Mac al comprimir
+      return /\.(pdf|gif|png|jpe?g)$/i.test(n);
+    }).sort();
+    if (!nombres.length) throw new Error("El ZIP no contiene ningún PDF ni imagen de guía.");
     const out = [];
-    for (const nm of nombres) out.push({ nombre: nm, bytes: await zip.files[nm].async("uint8array") });
+    for (const nm of nombres) { const b = await zip.files[nm].async("uint8array"); out.push({ nombre: nm, bytes: b, mime: tipoImagen(b) }); }
     return out;
+  }
+  // Imagen (gif/png/jpg) → <canvas> con fondo blanco.
+  async function imagenACanvas(bytes, mime) {
+    const blob = new Blob([bytes], { type: mime });
+    let img, w, h, liberar = function () {};
+    if (typeof createImageBitmap === "function") {
+      img = await createImageBitmap(blob); w = img.width; h = img.height;
+      liberar = function () { if (img.close) img.close(); };
+    } else {
+      const url = URL.createObjectURL(blob);
+      img = await new Promise(function (ok, mal) { const im = new Image(); im.onload = function () { ok(im); }; im.onerror = function () { mal(new Error("imagen ilegible")); }; im.src = url; });
+      w = img.naturalWidth; h = img.naturalHeight; liberar = function () { URL.revokeObjectURL(url); };
+    }
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const g = c.getContext("2d", { willReadFrequently: true });
+    g.fillStyle = "#ffffff"; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0); liberar();
+    return c;
+  }
+  // Quita el margen en blanco y, si la etiqueta quedó ACOSTADA, la endereza (giro de 90° a la derecha, que es como viene la
+  // de UPS): así sale parada, en formato de etiqueta 10×15, igual que las demás.
+  function recortarYEnderezar(canvas) {
+    const w = canvas.width, h = canvas.height;
+    const d = canvas.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+    let x0 = w, y0 = h, x1 = -1, y1 = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (d[i + 3] > 40 && (d[i] + d[i + 1] + d[i + 2]) < 600) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    if (x1 < 0) return canvas;                                        // imagen en blanco: se deja como está
+    const cw = x1 - x0 + 1, ch = y1 - y0 + 1, acostada = cw > ch;
+    const out = document.createElement("canvas"); out.width = acostada ? ch : cw; out.height = acostada ? cw : ch;
+    const g = out.getContext("2d");
+    g.fillStyle = "#ffffff"; g.fillRect(0, 0, out.width, out.height);
+    if (acostada) { g.translate(ch, 0); g.rotate(Math.PI / 2); }
+    g.drawImage(canvas, x0, y0, cw, ch, 0, 0, cw, ch);
+    return out;
+  }
+  function esTarjetaClickCollect(T, nombre) {    // T = texto de la página (solo letras y números); la tarjeta casi no trae texto
+    if (normAlnum(nombre).includes("CLICKANDCOLLECT")) return true;
+    return T.length < 160 && T.includes("FECHADECOMPRA") && T.includes("NUMERODEPEDIDO");
   }
   async function renderPaginaImagen(ctx, png, w, h, items, counter, remision, lim) {   // misma franja que Walmart
     const { outDoc, font } = ctx;
@@ -869,42 +923,78 @@
     const { lookup, remisiones, limites, guias, pedidos, pedidoDe } = leerMachoteLiverpool(excelBytes);
     const listaPed = Object.keys(pedidos).sort((a, b) => b.length - a.length);
     const entrada = await pdfsDeEntradaLiverpool(pdfBytes, esZip, filename);
+    const ANCHO = 288;                                                // 4 pulgadas (10 cm) en puntos: ancho de la etiqueta
+    function clavePorTexto(T) {                                       // primero por guía; si no, por número de pedido
+      let c = guias.find(g => T.includes(g)) || "";
+      if (!c) { const ped = listaPed.find(p => p.length >= 6 && T.includes(p)); if (ped) c = pedidos[ped]; }
+      return c;
+    }
+    function clavePorArchivo(nombre) {                                // el nombre trae la guía o el pedido; si no, los archivos de SU carpeta
+      let c = clavePorTexto(normAlnum(nombre));
+      const corte = nombre.lastIndexOf("/");
+      if (!c && corte >= 0) {
+        const carpeta = nombre.slice(0, corte + 1);
+        c = clavePorTexto(normAlnum(entrada.filter(e => e.nombre.startsWith(carpeta)).map(e => e.nombre).join(" ")));
+      }
+      return c;
+    }
+    function pagina(canvas, w, h, clave, origen, acomp) {
+      const items = (clave && lookup[clave]) ? lookup[clave] : [["SIN-SKU", 1]];
+      const rem = (clave && remisiones[clave]) || (remision || "").trim().toUpperCase();
+      return { png: canvas.toDataURL("image/png"), w: w, h: h, items: items, skuSort: items[0][0], trk: clave,
+               remision: rem, limite: (clave && limites[clave]) || null, origen: origen, acomp: !!acomp };
+    }
     const paginas = []; let hojas = 0; const ilegibles = [];
     for (let f = 0; f < entrada.length; f++) {
       ctx.progreso(`Leyendo guía ${f + 1}/${entrada.length}…`);
+      const ent = entrada[f];
+      if (ent.mime) {                                                 // 🆕 (28-dic) guía en IMAGEN (Click & Collect por UPS)
+        try {
+          const c = recortarYEnderezar(await imagenACanvas(ent.bytes, ent.mime));
+          paginas.push(pagina(c, ANCHO, ANCHO * c.height / c.width, clavePorArchivo(ent.nombre), ent.nombre, false));
+        } catch (e) { ilegibles.push(ent.nombre); }
+        continue;
+      }
       let doc;
-      try { doc = await abrirPdfjs(entrada[f].bytes); } catch (e) { ilegibles.push(entrada[f].nombre); continue; }
+      try { doc = await abrirPdfjs(ent.bytes); } catch (e) { ilegibles.push(ent.nombre); continue; }
       try {
         for (let i = 0; i < doc.numPages; i++) {
           const T = normAlnum(await textoPagina(doc, i));
           if (esHojaDeliveryLiverpool(T)) { hojas++; continue; }      // hoja "Delivery": no es etiqueta
-          let clave = guias.find(g => T.includes(g)) || "";
-          if (!clave) { const ped = listaPed.find(p => p.length >= 6 && T.includes(p)); if (ped) clave = pedidos[ped]; }
-          if (!clave) {                                                // último recurso: el nombre del archivo trae la guía o el pedido
-            const N = normAlnum(entrada[f].nombre);
-            clave = guias.find(g => N.includes(g)) || ""; if (!clave) { const ped = listaPed.find(p => p.length >= 6 && N.includes(p)); if (ped) clave = pedidos[ped]; }
+          const clave = clavePorTexto(T) || clavePorArchivo(ent.nombre);
+          if (esTarjetaClickCollect(T, ent.nombre)) {                 // 🆕 (28-dic) tarjeta «Click & Collect»: acompaña a su guía
+            const c = recortarYEnderezar(await paginaACanvas(doc, i, 3));
+            paginas.push(pagina(c, ANCHO, ANCHO * c.height / c.width, clave, ent.nombre, true));
+            continue;
           }
           const page = await doc.getPage(i + 1), vp = page.getViewport({ scale: 1 });
-          const canvas = await paginaACanvas(doc, i, 4);
-          const items = (clave && lookup[clave]) ? lookup[clave] : [["SIN-SKU", 1]];
-          const rem = (clave && remisiones[clave]) || (remision || "").trim().toUpperCase();
-          paginas.push({ png: canvas.toDataURL("image/png"), w: vp.width, h: vp.height, items: items, skuSort: items[0][0], trk: clave,
-                         remision: rem, limite: (clave && limites[clave]) || null, origen: entrada[f].nombre });
+          paginas.push(pagina(await paginaACanvas(doc, i, 4), vp.width, vp.height, clave, ent.nombre, false));
         }
       } finally { await doc.destroy(); }
     }
-    if (!paginas.length) throw new Error("Liverpool: el archivo no trae ninguna guía (solo hojas de pedido). Sube el ZIP completo que descarga Liverpool.");
-    ordenarPaginas(paginas);
-    const total = paginas.length;
-    const sinSku = paginas.filter(function (p) { return p.items[0][0] === "SIN-SKU"; }).map(function (p) { return p.trk || p.origen; });
+    const etiquetas = paginas.filter(function (p) { return !p.acomp; }), tarjetas = paginas.filter(function (p) { return p.acomp; });
+    if (!etiquetas.length) throw new Error("Liverpool: el archivo no trae ninguna guía (solo hojas de pedido). Sube el ZIP completo que descarga Liverpool" + (tarjetas.length ? "; en los pedidos «Click & Collect» la guía es la imagen (.gif) que viene en la carpeta." : "."));
+    ordenarPaginas(etiquetas);
+    const total = etiquetas.length;
+    const sinSku = etiquetas.filter(function (p) { return p.items[0][0] === "SIN-SKU"; }).map(function (p) { return p.trk || p.origen; });
     for (let o = 0; o < total; o++) {
       ctx.progreso(`Generando ${o + 1}/${total}…`);
-      const p = paginas[o];
+      const p = etiquetas[o];
       await renderPaginaImagen(ctx, p.png, p.w, p.h, p.items, `${o + 1}/${total}`, p.remision || null, p.lim);
+      for (const t of tarjetas) {                                     // su tarjeta «Click & Collect» va inmediatamente después
+        if (t.puesta || !t.trk || t.trk !== p.trk) continue;
+        t.puesta = true;
+        await renderPaginaImagen(ctx, t.png, t.w, t.h, t.items, `${o + 1}/${total}  ·  CLICK & COLLECT`, t.remision || null, null);
+      }
+    }
+    for (const t of tarjetas) {                                       // tarjeta que no se pudo casar con una guía: al final, para que no se pierda
+      if (t.puesta) continue;
+      await renderPaginaImagen(ctx, t.png, t.w, t.h, t.items, "CLICK & COLLECT  ·  sin guía", t.remision || null, null);
     }
     // guias: para que el Scanner sepa qué guías trae el corte · hojas_delivery: cuántas hojas de pedido se saltaron
-    return Object.assign({ total: total, sin_sku: sinSku, canal: "LIVERPOOL", hojas_delivery: hojas, ilegibles: ilegibles,
-                           guias: paginas.map(function (p) { return { guia: p.trk || "", pedido: pedidoDe[p.trk] || "", items: p.items }; }) }, resumenCorte(paginas, remision));
+    // click_collect: cuántas tarjetas «Click & Collect» se imprimieron junto a su guía (no cuentan como etiqueta)
+    return Object.assign({ total: total, sin_sku: sinSku, canal: "LIVERPOOL", hojas_delivery: hojas, ilegibles: ilegibles, click_collect: tarjetas.length,
+                           guias: etiquetas.map(function (p) { return { guia: p.trk || "", pedido: pedidoDe[p.trk] || "", items: p.items }; }) }, resumenCorte(etiquetas, remision));
   }
 
   // ── Detección de canal (app.py) ────────────────────────────────────────────

@@ -201,7 +201,7 @@
         <form id="form-etq" class="campos">
           <div>
             <span class="flabel">PDF de guías (o ZIP)</span>
-            <div class="drop" id="d-pdf"><input type="file" id="f-pdf" name="pdf" accept=".pdf,.zip" required><div class="t">Selecciona o arrastra el PDF</div><div class="f" id="n-pdf"></div></div>
+            <div class="drop" id="d-pdf"><input type="file" id="f-pdf" name="pdf" accept=".pdf,.zip,.gif,.png,.jpg,.jpeg" required><div class="t">Selecciona o arrastra el PDF</div><div class="f" id="n-pdf"></div></div>
           </div>
           <div>
             <span class="flabel">Excel / machote (Liverpool: reporte de pedidos CSV)</span>
@@ -657,6 +657,7 @@
       const fc = st.fuera_catalogo || [];   // 🆕 (3-dic) SKU del machote que no es nuestro (no está en el catálogo)
       if (fc.length) msg += ` · ⚠️ ${fc.length} SKU que NO está en el catálogo (revisa el machote antes de mandar): ` + fc.slice(0, 8).map(x => `${x.sku}${x.guia ? ' (guía ' + x.guia + ')' : ''}`).join(', ') + (fc.length > 8 ? '…' : '');
       if (st.hojas_delivery) msg += ` · ${st.hojas_delivery} hoja(s) de pedido «Delivery» no se incluyen (no son etiqueta)`;   // 🆕 (3-dic) Liverpool
+      if (st.click_collect) msg += ` · ${st.click_collect} tarjeta(s) «Click & Collect» van junto a su guía (no cuentan como etiqueta)`;   // 🆕 (28-dic) Liverpool
       if (st.ilegibles && st.ilegibles.length) msg += ` · ⚠️ no se pudo leer: ${st.ilegibles.join(', ')}`;
       s.className = (st.sin_sku.length || fc.length) ? 'salida err' : 'salida ok';
       s.textContent = msg + ' · revísalo y, cuando esté bien, toca «Mandar a almacén».';
